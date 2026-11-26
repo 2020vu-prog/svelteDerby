@@ -214,7 +214,7 @@ Advance `lastSequence` only after successfully processing the envelope, includin
 
 ### Seeding `lastSequence`
 
-The HTTP snapshot returns, per event, a `sequence` seed `H`. The client subscribes first, buffering live messages (including the retained head), then loads the snapshot and sets `lastSequence = H`. Buffered messages go through the same live message path after seeding, including fetch notices. Without the seed, the first live envelope after a snapshot would always satisfy `sequence > lastSequence + 1`.
+The HTTP snapshot returns, per event, a `sequence` seed `H` in a `{ "PK": "DistV2", "sequence": H }` item at the end of the response array. Clients without v2 support skip it like any unknown entity (as they do the existing `PK: "CCA"` pointer). The client subscribes first, buffering live messages (including the retained head), then loads the snapshot and sets `lastSequence = H`. Buffered messages go through the same live message path after seeding, including fetch notices. Without the seed, the first live envelope after a snapshot would always satisfy `sequence > lastSequence + 1`.
 
 The seed is computed so it cannot disagree with the data returned: the reader first does a consistent `Query` for the newest envelope (`H` is its `DS`, or 0), then queries envelopes `1..H`. Envelopes committed after that read are eligible for live delivery, retained delivery, or replay. With pagination, `H` is read once on the first page and carried on subsequent pages. The reader does not use the writer's in-memory cache. `getRaceHistory` is cached by CloudFront, but `H` and its data come from the same response, so they stay consistent; a stale `H` only means the client replays more envelopes.
 
@@ -264,7 +264,15 @@ Deploy the compatible frontend first (Delivery steps 1-2). The cutover is then a
 
 Cutover happens when no event is live, because every existing event becomes frozen at that moment and receives no further writes or live distribution. The e2e flows on `test.rr1.us` create events through the API, so they exercise legacy behavior before cutover and v2 after it; run them against the post-cutover deployment.
 
-A stale cached client that opens a v2 event cannot parse envelopes. Legacy events are unaffected, since they are frozen and loaded from the snapshot. Decide whether that exposure is acceptable (it is limited to events created after cutover, opened by a client that missed the frontend update) or whether the snapshot should carry a minimum client version (open question 1).
+A stale cached client that opens a v2 event cannot parse envelopes. Legacy events are unaffected, since they are frozen and loaded from the snapshot.
+
+**Minimum client version.** Use the mechanism that already exists; add nothing to the snapshot or the envelopes.
+
+- **Header.** Every API response built by `buildResponse` (`response.js`) carries `x-client-minimum`, taken from the `clientMinimumVersion` constant in `derbyMain.js` (currently `"1.1.24"`). `getRaceHistory` and the new replay route use the same helper, so they carry it too, including cached copies.
+- **Client.** The axios response interceptor in `stores.js` already compares `buildVersion()` with the header using `semver.lt` on every 200 response (semver ignores the `+rc03` build metadata) and calls `location.reload()` when the client is older.
+- **Change.** The cutover backend deployment raises `clientMinimumVersion` to the first frontend version that contains v2 support. A tab still running the pre-v2 bundle reloads itself on its next API call, which opening a v2 event always makes (`getRaceHistory`). This covers the stale-client exposure, including tabs left open across the cutover, as long as the stale bundle already contains the interceptor.
+- **Hazard.** The interceptor reloads unconditionally. If `clientMinimumVersion` exceeds the version actually served (for example the frontend deployment is not finished, or CloudFront still serves the old `index.html`), every client reloads in a loop. Deploy and verify the frontend first (Delivery steps 1-2), confirm the served version, and only then deploy the backend with the raised minimum. Never set it above the frontend version deployed to that environment.
+- **Residual.** A client older than the interceptor itself does not check the header. That is not established here and is accepted. The reload happens mid-session, which is acceptable at cutover because no event is live.
 
 ## Code scope
 
@@ -293,10 +301,11 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
 - `backend/dynamo.tf`
   - retain the direct DynamoDB Streams trigger, keep the stream mapping's retry settings at their defaults, add alarms on `IteratorAge`, function errors and the logged storage and publish error metrics, and implement the retained-head ordering rule (consistent head read before publishing a retried batch).
 - `backend/modules/lambdaDerby/src/DdbUtils.js`
-  - update `ddbQueryRaceHistory()` to select the legacy or v2 path by the event's format; the legacy path is unchanged, and the v2 path returns envelopes `1..H` with seed `H`, per the Seeding section, and never requests a CCA for a v2 event;
+  - update `ddbQueryRaceHistory()` to select the legacy or v2 path by the event's format; the legacy path is unchanged, and the v2 path returns envelopes `1..H` followed by the `DistV2` seed item, per the Seeding section, and never requests a CCA for a v2 event;
   - add the replay query for the new route.
 - `backend/modules/lambdaDerby/src/derbyMain.js`
-  - add the replay route.
+  - add the replay route;
+  - raise `clientMinimumVersion` in the cutover deployment to the first v2-capable frontend version, only after that frontend is deployed and verified.
 - `backend/modules/lambdaDerby/src/shared/permissionLits.js`
   - add the replay route to the same route lists that `/getRaceHistory` appears in (it is in two), or it will not authorize.
 - Terraform for the replay route (the API and CloudFront configuration files, to be located)
@@ -315,15 +324,15 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
   - accept v2 envelopes live, and load frozen legacy events from the snapshot;
   - apply envelope records in order, replacing the in-memory-only `lastUpdate` check in `applyEntityToHist` with the Dexie `at` guard (`bulkGet`, skip when `stored.at > record.at`, `bulkPut` the rest) for live and replayed records, and resolve fetch notices through replay;
   - detect duplicate and missing sequences and fill gaps via the replay API;
-  - seed `lastSequence` from the snapshot.
+  - seed `lastSequence` from the snapshot's `DistV2` item;
+  - no change to the version check: the existing `x-client-minimum` interceptor in `stores.js` handles stale bundles.
 - Tests and integration fixtures
   - loading a frozen legacy event in full, and a v2 event with live envelopes (never mixed);
   - replace assumptions that one source update always produces one MQTT message.
 
 ## Open questions
 
-1. Stale-client policy for v2 events: accept the limited exposure, or add a minimum client version to the snapshot.
-2. Retained-message quotas, pricing and cleanup when an event ends.
+1. Retained-message quotas, pricing and cleanup when an event ends.
 
 ## Known risks (accepted, out of scope)
 
@@ -340,7 +349,7 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 1. Add frontend and HTTP-reader support for v2 events and frozen legacy events, including the replay route; backend output stays legacy.
 2. Deploy and validate the compatible frontend.
 3. Add conditional-put v2 envelope creation, used only for events created after cutover.
-4. Cut over in a test environment and verify contiguous sequences, gap recovery, replay, oversized records, first load of a long event through CloudFront, CCF final archives, and full loading of legacy events.
+4. Cut over in a test environment (raise `clientMinimumVersion` only after the frontend is verified) and verify contiguous sequences, gap recovery, replay, oversized records, first load of a long event through CloudFront, CCF final archives, and full loading of legacy events.
 5. Cut over in production; existing events become frozen.
 6. Remove the legacy write paths in `dynamoMain.js` and `ccaMain.js` at cutover. Keep the legacy read path for as long as frozen events must remain loadable.
 
@@ -357,7 +366,7 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 - A record with an older `at` in a newly sequenced envelope cannot overwrite a newer stored entity. The cursor still advances after processing.
 - A missing sequence causes deterministic fetch of exactly the missing envelopes through the uncached replay route.
 - Neither `dynamoMain.js` nor `ccaMain.js` writes to the legacy partition after cutover.
-- The stale-client policy chosen under open question 1 is implemented.
+- After the cutover deployment, `x-client-minimum` on `getRaceHistory` and the replay route is at least the first v2-capable frontend version, a client below it reloads on its next API call, and a client at or above it does not reload. No environment sets the minimum above its deployed frontend version.
 - Automated tests cover conditional-put conflicts, retries, duplicate delivery, gaps, replay, and loading both event formats.
 - **First-load gap:** a client that opens a v2 event right after a record was written shows that record within a bounded time after the pipeline distributes it (for example 10 seconds), with no manual refresh, whether the envelope was published before or after the subscription. The Playwright flows' `waitForHistory` setup step (in `frontend/e2e/support/fixture.js`) exists only to work around this gap; once it is closed, an e2e that opens the event with no setup wait and asserts the record appears within that bound, run in parallel at least 40 times with no failure, is the check, and the wait can be removed.
 - A new subscriber receives the retained head envelope, and a head more than one ahead of `lastSequence` triggers replay.
