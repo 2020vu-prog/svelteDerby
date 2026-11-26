@@ -1,14 +1,14 @@
 # Proposal: batched `dynamoMain` distribution with contiguous sequences
 
-Date: 2026-09-08. Revised 2026-11-26 after audit and review (sequence-range reads, idempotency, publish and storage failure policy, replay API, frozen legacy events, retained head messages and IoT limits, single conditional-put allocation, no CCA checkpointing, envelope TTL, reconciliation barrier, minimum client version).
+Date: 2026-09-08. Revised 2026-11-26 after audit and review (sequence-range reads, idempotency, a committing writer and a stream-fed publisher, storage and publish failure policy, replay API, frozen legacy events, retained head messages and IoT limits, single conditional-put allocation, no CCA checkpointing, envelope TTL, reconciliation barrier, minimum client version).
 
 ## Objective
 
-Replace the current one-source-record/one-`DerbyDist`-item/one-MQTT-message flow with one ordered envelope per event for each DynamoDB Streams Lambda batch. Persist the full envelope and publish it inline when it fits, and give new envelopes contiguous per-event sequence numbers.
+Replace the current one-source-record/one-`DerbyDist`-item/one-MQTT-message flow with one ordered envelope per event for each DynamoDB Streams Lambda batch. Split committing from publishing. The `dynamoMain` writer persists each envelope under a contiguous per-event sequence number. A separate `distPublisher` Lambda, fed by a DynamoDB stream on the distribution table, publishes each committed envelope to MQTT, inline when it fits or as a fetch notice when it does not.
 
 Two goals, kept separate:
 
-1. **Fewer writes and publishes.** A ten-record invocation currently performs ten `DerbyDist` writes and ten IoT publishes. After this change it performs one conditional write and one publish per event (more only when splitting), with the head read served from an in-memory cache except after a cold start or a conflict. The saving depends on how many records a real batch holds, which has not been measured: the 10-record cap and 2-second window mean live traffic may often be one or two records per batch. Measure typical batch size per invocation before treating this goal as a benefit; the gap-detection and replay goal does not depend on it.
+1. **Fewer writes and publishes.** A ten-record invocation currently performs ten `DerbyDist` writes and ten IoT publishes. After this change the writer performs one conditional write per event per invocation, with the head read served from an in-memory cache except after a cold start or a conflict, and the publisher performs one publish per committed envelope. The saving depends on how many records a real batch holds, which has not been measured: the 10-record cap and 2-second window mean live traffic may often be one or two records per batch. Measure typical batch size per invocation before treating this goal as a benefit; the gap-detection, replay and decoupling goals do not depend on it.
 2. **Exact gap detection and targeted replay.** A client that misses an envelope can detect it and fetch precisely what it missed (`sequence > lastSequence`), with no clock involved.
 
 “Contiguous” means that committed v2 envelopes for one event are numbered `1, 2, 3, ...` without gaps. It does not imply ordering between events, and it cannot be applied retroactively to the existing epoch-microsecond `DS` records.
@@ -25,7 +25,7 @@ The DynamoDB event-source mapping collects up to 10 `DerbyMain` stream records, 
 2. writes that record to `DerbyDist` with `PutItem`;
 3. publishes that record to `derby/{orgId}/dist`.
 
-Storage and MQTT publication currently run concurrently for each record. Both helpers catch and log errors, so those failures do not fail the invocation. MQTT uses QoS 0 with retain unset. The proposed commit-before-publish ordering and bounded in-invocation storage retries require handler changes.
+Storage and MQTT publication currently run concurrently for each record. Both helpers catch and log errors, so those failures do not fail the invocation. MQTT uses QoS 0 with retain unset. The proposed split into a committing writer and a stream-fed publisher, with bounded in-invocation storage retries, requires handler and infrastructure changes.
 
 The FIFO SQS queue in `backend/sqs.tf` carries CCA/CCF requests sent by `DdbUtils.requestCC()` to `ccaMain.handler`. It supplies no ordering for the distribution stream. The current CCA handler also catches processing errors and returns success.
 
@@ -50,10 +50,10 @@ A record written a few seconds before a client opens the event can be missing fr
 
 **What was not established.** The runs did not capture whether the browser's MQTT subscription was active when the record was published, so it is not known why the live feed did not supply the missing drivers. Candidates: the subscription had not been confirmed when the record was published (`HotLoad.svelte` waits up to `mqttInitialConnectTimeoutMs` = 5 seconds, then takes the HTTP snapshot anyway and reconciles once the subscription is confirmed); the record was published before the subscription but after the snapshot's read was already decided; or the message arrived and was dropped on the way into the store. One plausible combined explanation: the reconcile refresh after subscription ran before the Lambda had committed, and the publish had already happened before the subscription was live, so neither path saw the record.
 
-**Relationship to this proposal.** A record that is committed but not yet distributed is not lost: when the Lambda runs it is published, and a client that is subscribed by then receives it live. It is lost only if it is published _before_ the client's subscription is live and the snapshot, read earlier, did not include it. The first-load gap is therefore closed by making sure every committed envelope reaches the client by one of three routes, with no timer and no source-of-truth watermark:
+**Relationship to this proposal.** A record that is committed but not yet distributed is not lost: once the publisher runs it is published, and a client that is subscribed by then receives it live. It is lost only if it is published _before_ the client's subscription is live and the snapshot, read earlier, did not include it. The first-load gap is therefore closed by making sure every committed envelope reaches the client by one of three routes, with no timer and no source-of-truth watermark:
 
 1. **Subscribe first.** The client subscribes and confirms, buffering live messages, _before_ taking the snapshot; it then applies the snapshot and the buffer, ignoring duplicates by sequence (for a legacy event, which carries no sequence, duplicates are harmless because entity application is idempotent). Verify what `HotLoad` does today. If it already does this, the dropped live message is the bug to find.
-2. **Retained head message.** Every envelope is published, and the highest sequence for the event in each invocation carries the MQTT retain flag, so a new subscriber immediately receives the latest envelope for the event (see Retained head message below).
+2. **Retained head message.** The publisher publishes every committed envelope and retains the highest committed sequence for the event, so a new subscriber immediately receives the latest envelope for the event (see Retained head message below).
 3. **Sequence replay.** If the retained or live envelope is more than one ahead of the client's `lastSequence`, the client fetches the missing envelopes through the replay API.
 
 A record written moments before a client opens is eventual, not instant: it appears once the pipeline has distributed it (a few seconds). The acceptance criterion is bounded eventual presence (see Acceptance criteria).
@@ -79,9 +79,9 @@ DynamoDB Streams invokes `dynamoMain` directly. Group valid records by `orgId` a
 }
 ```
 
-The envelope is the stored replay unit. MQTT carries either the same envelope or a fetch notice for its sequence. `committedMicros` is the commit time, kept for diagnostics only; nothing orders or queries by it. `batchKey` is the idempotency key (see Contiguous sequence allocation); `sourceEventIds` is a diagnostic and its input.
+The envelope is the stored replay unit. MQTT carries either the same envelope or a fetch notice for its sequence. `committedMicros` is the commit time, kept for diagnostics only; nothing orders or queries by it. `batchKey` is the idempotency key (see Contiguous sequence allocation); `sourceEventIds` is a diagnostic and its input. The publisher, not the writer, sends the MQTT message.
 
-Ordering guarantee, stated precisely: envelopes are ordered by **commit order per event**. Records inside an envelope keep their order within the received Lambda batch. This does not promise source-write order across stream shards; that is no stronger than today's behavior. The Lambda assigns envelope sequences at commit. Retries after a function-level failure can republish out of order across shards; the retained-head ordering rule under Retained head message covers that.
+Ordering guarantee, stated precisely: envelopes are ordered by **commit order per event**. Records inside an envelope keep their order within the received Lambda batch, and writes to one source item stay in order because they share a stream shard. This does not promise source-write order across stream shards; that is no stronger than today's behavior. The writer assigns envelope sequences at commit, and concurrent writers are serialized by the conditional put. The publisher may see envelopes out of sequence order, so clients order by sequence and the publisher's retained-head rule keeps the retained message from moving backward.
 
 ## Storage layout
 
@@ -93,6 +93,8 @@ Envelope: DP = "v2#<orgId>", DS = <sequence>
 ```
 
 There is no separate counter or idempotency-marker item. The newest envelope is the head: its `DS` is the current sequence. `DS` stays numeric, matching the current `DerbyDist` schema. A separate partition keeps v2 out of ordinary event-history queries on the legacy partition.
+
+**Stream.** Enable a DynamoDB stream (`NEW_IMAGE`) on `DerbyDist`; it is disabled today. Only `INSERT` records whose `DP` begins `v2#` are delivered to the publisher, through an event filter on the mapping, so legacy items, TTL deletions and any other writes never invoke it.
 
 **Retention.** Every source record of an event carries the same absolute `TTL` (epoch seconds): the event config's `TTL`, set at creation as now plus the org's `defaultTTL` (one day by default) and not changeable while the event is in progress (`EventConfigService.js`, `derbyMain.js` `loadApiRequestContext`). Legacy `DerbyDist` items copied it through `...sourceRecord`. A v2 envelope takes the item attribute `TTL = max(TTL)` over its records, ignoring records without one. That makes the policy:
 
@@ -155,35 +157,40 @@ For each event group (or sub-envelope, see below):
 3. `next = headSequence + 1`; `committedMicros = now`.
 4. `PutItem` the envelope at `DS = next` with `ConditionExpression = attribute_not_exists(DS)`.
 5. **On success,** set `headSequence = next` and add `batchKey` to `recentBatchKeys`. **On `ConditionalCheckFailed`** (another writer took `next`, or the cache was stale) **or a timeout or network error** (unknown outcome): discard the event's cache entry and return to step 1, with bounded exponential backoff. The fresh lookback in step 1 also detects that this very put had in fact committed. When the bound is exhausted, see Failure semantics.
-6. Attempt MQTT publication under the failure policy below. On a retry that finds an already committed batch, apply the retained-head ordering rule before any publication.
+6. The envelope is now committed. The stream on `DerbyDist` delivers it to the publisher, and the writer does not publish. An idempotent retry that finds an already committed batch writes nothing, and the publisher already received the original insert.
 
 **Lookback bound.** The idempotency check sees only the newest K envelopes. A batch retried after more than K other envelopes have committed would be written again as a duplicate envelope. That is tolerated, because the client checks each record's `at` against the stored entity, even when the retry has a new envelope sequence. K must also be at least the largest number of sub-envelopes a single group can split into, or a retried split cannot see its own earlier sub-envelopes. The cold-start query cost scales with K and envelope size (RCUs are charged on item size, not projection), so K is tuned small (see Known risks).
 
-The existing `dynamoMain` reserved concurrency of one serializes invocations, so no two invocations commit or publish concurrently. A failed batch can still be retried after another shard has advanced the same event, so serialization alone does not keep retained publication in sequence order across retries. The retained-head ordering rule below closes that gap, and it depends on the concurrency cap staying at one.
+**Concurrency.** The writer has no concurrency cap. The stream mapping can run one batch per source-table shard at a time, and one event's records can live in several shards, so two invocations can allocate for the same event at once. That is safe. The conditional put at `headSequence + 1` lets exactly one win, and the loser discards its cache entry, re-queries and retries with bounded backoff. Each execution environment has its own head cache, so cold or stale caches cost conflicts, not correctness. Order within one source item is preserved, because all writes to an item share a shard and a shard's batches run one at a time. The conflict retry bound must be generous, since exhausting it is the accepted-loss path under Failure semantics. The `reserved_concurrent_executions = 1` on `dynamoMain` is removed, and the correctness of allocation no longer depends on it.
 
 ## Failure semantics
 
+**Writer (`dynamoMain`).**
+
 - If the put fails, no sequence is consumed; retrying is safe.
-- **Operating assumption: AWS IoT is available for live delivery.** After a successful storage commit, attempt MQTT publication. Log and alert on publish errors, then continue processing successfully. A publish error does not fail the invocation or request a replay of the source batch. During an IoT interruption, clients may miss updates. A later sequence reveals a gap, and a snapshot refresh after recovery retrieves committed state when no later message arrives. Automatic delivery of a missed final update after an outage is outside this assumption.
-- **Storage errors are retried in the invocation, then logged, not propagated.** Retry the conditional put (and head reload) in-process with bounded exponential backoff, within the invocation timeout. Retries reuse the same `batchKey`, so an unknown-outcome put does not duplicate. When the bound is exhausted, catch the error, log it at error level, emit a CloudWatch metric, and continue with the next event group. Do not fail the invocation, so a persistent or deterministic failure cannot block a shard or hold the single execution slot. Alarm on that metric: a missing permission (for example `dynamodb:Query` or `PutItem`) would otherwise drop every envelope silently.
+- **Storage errors are retried in the invocation, then logged, not propagated.** Retry the conditional put (and head reload) in-process with bounded exponential backoff, within the invocation timeout. Retries reuse the same `batchKey`, so an unknown-outcome put does not duplicate. When the bound is exhausted, catch the error, log it at error level, emit a CloudWatch metric, and continue with the next event group. Do not fail the invocation, so a persistent or deterministic failure cannot block a shard. Alarm on that metric: a missing permission (for example `dynamodb:Query` or `PutItem`) would otherwise drop every envelope silently.
 - **Accepted loss.** A write that exhausts its retries is lost from distribution. It consumes no sequence, so sequence gap detection cannot see it, and first load and replay omit that state. A later update to the same entity redistributes its newer state and heals the loss. A lost final update is repaired at archive time by the reconciliation barrier. This matches today's behavior, where `saveDistributionRecord` catches and logs.
-- Function-level failures that cannot be caught (timeout, out of memory, crash) still fail the invocation, and the stream retries the whole batch. `batchKey` makes that retry idempotent, and the retained-head ordering rule covers its republish.
+- Function-level failures that cannot be caught (timeout, out of memory, crash) still fail the invocation, and the stream retries the whole batch. `batchKey` makes that retry idempotent. Set an explicit Lambda timeout and size the retry bound within it.
 - Malformed, `REMOVE`, and records missing an `orgId` remain non-blocking and are skipped before grouping.
-- HotLoad compares each record's `at` (`lastUpdate`) to the stored entity to suppress stale updates and duplicate records.
-- Leave the event-source mapping's retry, bisection and partial-batch settings at their defaults. Bisection or partial-batch responses change batch composition and therefore batch keys, so do not enable them. Alarm on `IteratorAge` and function errors, since the uncatchable failures above retry until the record leaves the stream's 24-hour retention.
+- Leave the writer's mapping at its default retry, bisection and partial-batch settings. Bisection or partial-batch responses change batch composition and therefore batch keys, so do not enable them. Alarm on `IteratorAge` and function errors, since the uncatchable failures above retry until the record leaves the stream's 24-hour retention.
+
+**Publisher (`distPublisher`).**
+
+- Publishing is at-least-once from the commit stream. A publish error (an IoT error or a throttled retain) fails the publisher invocation and the stream retries it. A duplicate publish is harmless, because a client ignores a sequence it has already applied.
+- The publisher's mapping uses bounded retries (a few attempts), bisects a failing batch so one bad envelope does not block the others (safe, because publishing is idempotent and does not depend on batch composition), a short maximum record age, and an on-failure destination for visibility. A stuck publish must never block the shard indefinitely: live delivery is best-effort, because replay recovers what it misses.
+- When the retries are exhausted the live message is lost. A client recovers it from the gap at the next sequence, the retained head, replay, or a snapshot refresh. Automatic delivery of a missed final update after an IoT outage longer than the retry window is outside this guarantee.
+- Alarm on publisher errors, `IteratorAge` and the exhausted-retry count.
+
+**Client.** HotLoad compares each record's `at` (`lastUpdate`) to the stored entity to suppress stale updates and duplicate records.
 
 ## Payload limits and splitting
 
-The binding limit is IoT's 128 KB message size, not DynamoDB's 400 KB item size. Before allocating a sequence:
+Two limits apply, in different components: DynamoDB's 400 KB item limit for the writer, and IoT's 128 KB message limit for the publisher.
 
-1. serialize the candidate envelope;
-2. split its records into ordered sub-envelopes when it exceeds the configured safe threshold (set from the IoT limit, leaving room for metadata and topic overhead);
-3. allocate and commit one consecutive sequence for each sub-envelope through its own conditional put; and
-4. publish them in sequence order.
+- **Publisher (IoT 128 KB).** The publisher serializes the envelope image and publishes it inline when it fits under a configured safe threshold, leaving room for metadata and topic overhead. Otherwise it publishes a small fetch notice with `orgId`, `sequence` and `fetchRequired: true`. This decision is made downstream and does not affect sequence allocation, so the writer never splits an envelope for IoT. An envelope that carries an S3 overflow reference (below) is always published as a fetch notice.
+- **Writer (DynamoDB 400 KB).** A batch is at most 10 source records and rarely approaches the item limit. If the serialized envelope would exceed a safe threshold below 400 KB, split the records into ordered sub-envelopes before allocating, each committed as its own consecutive sequence through its own conditional put. Splitting must be deterministic for a given batch (same records, same threshold, same `subIndex` assignment) so the `batchKey` for `(sourceEventIds, subIndex)` identifies the same sub-envelope on retry, and K must be at least the largest number of sub-envelopes a group can split into. A retry reuses committed sub-envelopes found in the lookback, then allocates any remaining sequences. If a single record plus metadata cannot fit, store its payload under an immutable S3 key and commit an envelope carrying the reference. The replay and snapshot readers resolve that reference.
 
-Splitting happens before sequence allocation, so each committed sequence can be published inline or represented by a fetch notice. Splitting must be deterministic for a given batch (same records, same threshold, same `subIndex` assignment) so the `batchKey` for `(sourceEventIds, subIndex)` identifies the same sub-envelope on retry. A retry reuses committed sub-envelopes found in the lookback, then allocates any remaining sequences. Apply the retained head ordering rule when retrying publication.
-
-If one record exceeds the MQTT threshold, commit it as its own sequence and publish a small v2 notice with `orgId`, `sequence`, and `fetchRequired: true` (retained when it is the highest sequence, like any other envelope). Check that the full stored envelope fits DynamoDB including metadata. If it does not fit, store the payload under an immutable S3 key before committing a DynamoDB envelope with its reference. The replay and snapshot readers resolve that reference.
+Both paths are rare. Whether any record needs them is unmeasured (Known risks).
 
 ## Client changes
 
@@ -236,7 +243,7 @@ Snapshot loading flattens the event's records (legacy records, or v2 envelopes i
 
 ### Retained head message
 
-Every inline envelope or fetch notice is published, and the highest one for the event in an invocation also carries the retain flag (see the rate limit below), so the retained message on `derby/{orgId}/dist` identifies the highest successfully published sequence for the event. On subscribe, a client receives it immediately and compares its `sequence` to `lastSequence`:
+The publisher publishes every committed envelope as a stream record arrives, and retains the highest committed sequence it sees for an event, so the retained message on `derby/{orgId}/dist` identifies the head. On subscribe, a client receives it immediately and compares its `sequence` to `lastSequence`:
 
 - `sequence <= lastSequence`: already applied; ignore.
 - Fetch notice above `lastSequence`: replay through the advertised sequence inclusive.
@@ -245,22 +252,22 @@ Every inline envelope or fetch notice is published, and the highest one for the 
 
 This covers an envelope published before the subscription was live, and replaces a separate head-read endpoint. It does not need a timer. It does not apply to frozen legacy events, which have no live feed.
 
+**Publisher processing.** For each invocation:
+
+1. Group the stream batch by event and sort each group by `sequence`.
+2. Publish every envelope in sequence order, inline or as a fetch notice (see Payload limits).
+3. Set the retain flag only on the highest sequence for the event in the invocation, and only if that sequence equals the event's current head, read with a consistent `Query` (`ScanIndexForward = false`, `Limit = 1`) just before publishing. If a newer envelope is already committed, skip the retain flag. That envelope's own stream record retains it.
+4. Per event topic, keep retained publishes at least one second apart. The publisher remembers the last retained time per topic in memory and waits out the remainder within its timeout.
+5. A publish error fails the invocation under the Failure semantics above.
+
 Caveats and requirements:
 
-- **Publication ordering rule:** the retained head must never move backward.
-  1. A fresh commit publishes its envelopes in sequence order.
-  2. A retry that finds its batch already committed (via `batchKey`) publishes an envelope (with the retain flag if it is the highest in its group) only if that envelope's sequence equals the event's current head, read with a consistent `Query` just before publishing. Otherwise it skips publication.
-  3. A skipped publication needs no repair. A live client sees the gap at the next sequence and replays it, and a later subscriber receives the newer retained head.
-  4. For a split batch only the final sub-envelope can be the head, so a retry publishes a sub-envelope only if it is the head. Earlier sub-envelopes are recovered by replay.
-  5. The read and the publish are two steps. The rule is safe only because `reserved_concurrent_executions = 1` leaves no other invocation to commit or publish between them. Raising the cap makes it a real race again and requires a different mechanism, so the cap is a documented requirement of this design.
-  Publish errors themselves do not trigger invocation retries, and neither do exhausted storage retries, so this rule matters for retries after function-level failures.
-- **Splitting:** sub-envelopes are published in sequence order, so the final retained message is the highest sequence.
-- **Retained publish rate limit.** AWS IoT Core accepts at most 1 retain-flagged publish per second to the same topic (not adjustable), and 500 per second per account (50 in some regions). A throttled publish is rejected entirely, so the live delivery of that envelope is lost with it. Two rules keep v2 under the limit:
-  1. Only the highest sequence for an event in an invocation is published with retain. Earlier envelopes and sub-envelopes of a split go out without it. This is enough, because a retained head above the client's `lastSequence` makes the client replay everything in between, including any oversized-record fetch notice that was not itself retained.
-  2. Per event topic, keep retained publishes at least one second apart. Invocations are serialized (`reserved_concurrent_executions = 1`), so the handler remembers the time of the last retained publish per topic in memory and waits out the remainder before publishing, within the invocation timeout. A throttled retained publish is otherwise handled like any publish failure: logged, alerted and not retried. The spacing also caps a busy event at roughly one invocation per second (see Known risks).
-- **IAM:** publishing with retain needs `iot:RetainPublish` as well as `iot:Publish`, both on the `derby/{orgId}/dist` topic resource.
+- **Publication ordering rule:** the retained head must never move backward. A retain flag is set only when the sequence is the current head, and it is set by one serialized publisher. A delayed or retried older envelope sees a newer head and skips the flag. A newer commit after the head read is retained by its own later invocation, and the serialized publisher cannot interleave the two. The head-read-then-publish is two steps, so the rule is safe only because the publisher's `reserved_concurrent_executions = 1` leaves no other invocation to retain between them. Raising that cap makes it a real race and needs a different mechanism, so the publisher's cap is a documented requirement. The writer has no such requirement.
+- **Stream order:** a stream guarantees order per item, not per partition key. Do not assume the publisher sees one event's envelopes in sequence order. Clients order by sequence and the head-equality rule protects the retained message.
+- **Retained publish rate limit.** AWS IoT Core accepts at most 1 retain-flagged publish per second to the same topic (not adjustable), and 500 per second per account (50 in some regions). A throttled publish is rejected entirely, so that envelope's live delivery fails with it and the stream retries it. The two rules above (retain only the highest sequence per invocation, and space retained publishes per topic) keep v2 under the limit. A retained flag skipped because a newer envelope is committed also avoids unnecessary retained traffic. The spacing caps retained publishes for a busy event at about one per second, and backlog during the wait coalesces into larger batches.
+- **IAM:** publishing with retain needs `iot:RetainPublish` as well as `iot:Publish`, both on the `derby/{orgId}/dist` topic resource. They belong to the publisher's role, not the writer's.
 - **Lifecycle and quotas:** there is one retained message per event topic, replaced on each retained publish. AWS keeps a retained message for up to three years after it was last updated or accessed, and the default account limit is 500,000 retained messages (100,000 in some regions; adjustable). At the limit, retained publishes with a payload are throttled. Check the account's actual limit and region against the number of event topics created per year. AWS documents no separate storage charge for retained messages in the pages reviewed; publishes are billed as ordinary messages, and the pricing page should be confirmed before rollout.
-- **Cleanup at event end:** after CCF has written `archive.json`, publish a zero-byte payload with the retain flag set to `derby/{orgId}/dist`. That deletes the retained message, and subscribers receive the empty message too, so the client's message handler must ignore an empty payload instead of trying to parse it. The publisher needs `iot:Publish` and `iot:RetainPublish` (`ccaMain.js` does not have them today, and also needs the IoT data endpoint setting). A failed cleanup is logged and leaves one stale retained message, which the three-year expiry removes. Test that an empty payload without the retain flag does not delete the message, as the documentation implies, before relying on it.
+- **Cleanup at event end:** after CCF has written `archive.json`, publish a zero-byte payload with the retain flag set to `derby/{orgId}/dist`. That deletes the retained message, and subscribers receive the empty message too, so the client's message handler must ignore an empty payload instead of trying to parse it. The caller, `ccaMain.js`, needs `iot:Publish` and `iot:RetainPublish` and the IoT data endpoint setting, which it does not have today. This cleanup publish is separate from `distPublisher`, and it runs only after the event has ended, so it cannot conflict with the publisher's retained messages. A failed cleanup is logged and leaves one stale retained message, which the three-year expiry removes. Test that an empty payload without the retain flag does not delete the message, as the documentation implies, before relying on it.
 - **Size:** the 128 KB message limit applies to retained messages.
 
 ### Cutover and stale clients
@@ -283,31 +290,37 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
 
 ### Backend
 
-- `backend/modules/lambdaDynamo/src/dynamoMain.js`
+- `backend/modules/lambdaDynamo/src/dynamoMain.js` (the writer)
   - set the envelope's `TTL` to the maximum record `TTL`, omitting it and logging when none is present;
-  - replace per-record propagation with validation, grouping, deterministic splitting, cached head state, idempotency check, conditional-put allocation, and ordered publishing;
+  - replace per-record propagation with validation, grouping, deterministic splitting at the DynamoDB limit, cached head state, idempotency check and conditional-put allocation;
   - retain source order within each event;
-  - publish every envelope, but set the retain flag only on the highest sequence per event per invocation, keep retained publishes to one per second per topic, and apply the retained-head ordering rule (consistent head read) before publishing a retried batch;
-  - retry storage writes in-process with bounded backoff, then catch, log and emit a metric without failing the invocation; log and alert on publish failures the same way; alarm on both metrics.
+  - retry storage writes in-process with bounded backoff, then catch, log and emit a metric without failing the invocation;
+  - remove all IoT publishing from this function.
 - `backend/modules/lambdaDynamo/src/dynamoMain.test.js`
   - multiple records for one event;
   - multiple events in one stream batch, including partial failure (event A commits, event B fails, retry does not duplicate A);
-  - contiguous allocation and conditional-conflict retry;
+  - contiguous allocation and conditional-conflict retry, including two concurrent writers racing for one event;
   - a failed put consumes no number;
   - a stale cache fails the condition and recovers by re-querying, with no gap or overwrite;
   - cold start queries the head once, and later writes use the cache;
   - unknown-outcome put (committed but reported as an error) does not duplicate within the lookback;
   - storage retries exhaust: the error is logged, the metric is emitted, the next event group is still processed, and the invocation succeeds;
-  - payload splitting, deterministic `subIndex`, resume after partial sub-envelope commit, K at least the max split count, and publish order;
-  - publish failure is logged and alerted, stored data remains replayable, and the invocation continues without a publish-triggered retry;
-  - only the highest sequence per event per invocation is published with retain, retained publishes to one topic are at least one second apart, and a retry of a committed batch after a newer sequence does not move the retained head backward;
+  - splitting at the DynamoDB limit, deterministic `subIndex`, resume after partial sub-envelope commit, K at least the max split count, and S3 overflow reference;
   - malformed, `REMOVE`, and records missing an `orgId` remain non-blocking.
+- New `backend/modules/lambdaDynamo/src/distPublisher.js` and test (the publisher)
+  - group a stream batch by event, sort by sequence, publish each envelope inline or as a fetch notice by size (always a notice for an S3 overflow reference);
+  - retain only the highest sequence per event per invocation, only when it equals the head read with a consistent `Query`, with retained publishes spaced one second apart per topic;
+  - fail the invocation on a publish error so the stream retries;
+  - tests: out-of-order stream batch (an older envelope after a newer commit skips the retain flag), cold start, duplicate delivery, throttled retained publish, oversized envelope becomes a fetch notice, spacing, and error handling.
 - `backend/modules/lambdaDynamo/main.tf`
-  - grant `iot:Publish` and `iot:RetainPublish` on the event topics for retained head messages;
-  - grant `dynamodb:PutItem`, `dynamodb:Query` and `dynamodb:GetItem` on the table. No transaction permissions are needed; strong consistency is a request parameter;
+  - writer: remove `reserved_concurrent_executions`, remove its IoT permissions, set an explicit `timeout` (the default of 3 seconds is too short for retries), and grant `dynamodb:PutItem`, `dynamodb:Query` and `dynamodb:GetItem` on the table (no transaction permissions are needed; strong consistency is a request parameter);
+  - publisher: add the `distPublisher` function with `reserved_concurrent_executions = 1`, an explicit timeout, `dynamodb:Query` on `DerbyDist`, the stream read permissions its mapping needs, and `iot:Publish` and `iot:RetainPublish` on the event topics;
   - no format field or cutover flag: installation is the cutover and the reader chooses legacy or v2 from the legacy partition (Frozen legacy events).
 - `backend/dynamo.tf`
-  - retain the direct DynamoDB Streams trigger, keep the stream mapping's retry settings at their defaults, and add alarms on `IteratorAge`, function errors and the logged storage and publish error metrics.
+  - enable a `NEW_IMAGE` stream on `derby-distribution`;
+  - keep the writer's direct stream mapping at its default retry settings;
+  - add the publisher's mapping on the `DerbyDist` stream with an event filter (`INSERT`, `DP` prefix `v2#`), batching window 0, bounded retries, batch bisection on error, a short maximum record age and an on-failure destination;
+  - add alarms on `IteratorAge` and errors for both functions and on the logged storage and publish error metrics.
 - `backend/modules/lambdaDerby/src/DdbUtils.js`
   - update `ddbQueryRaceHistory()` to select the legacy or v2 path by the event's format; remove its `requestCC(..., "CCA")` call for every event; the legacy path otherwise keeps its query and additionally follows `LastEvaluatedKey` so it no longer truncates at 1 MB; and the v2 path returns envelopes `1..H` followed by the `DistV2` seed item, per the Seeding section, and never requests a CCA for a v2 event;
   - add the replay query for the new route.
@@ -354,15 +367,19 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 - **Event size.** Total stored size of a long event's envelopes `1..H` against the 6 MB synchronous Lambda response limit, the read cost per CloudFront miss, the `getRaceHistory` cache duration, and whether CCF can read `1..H` within its one-hour margin. The fallback if an event exceeds the limit is loading history as sequence ranges through the replay route.
 - **Unconsolidated legacy events.** With CCA disabled, a frozen legacy event keeps whatever consolidation state it had at cutover. A large unconsolidated tail loads slower and could approach the 6 MB response limit. The pre-cutover read of each non-archived event reduces this, and the paginated reader prevents silent truncation.
 - **Record size.** Whether any single record needs the fetch-notice and S3-overflow path.
-- **Retained-publish spacing.** Waiting one second between retained publishes to a topic, with invocations serialized, caps a busy event at about one invocation per second, so roughly the batch size in records per second. Faster sustained traffic grows `IteratorAge` (alarmed). Raise the batch size or revisit the spacing if measurement shows it matters.
+- **Publisher spacing and cap.** The publisher is serialized, and retained publishes to a topic are spaced one second apart, so a busy event retains about once per second. Backlog coalesces into larger batches, and `IteratorAge` is alarmed. Revisit the spacing if measurement shows it matters.
+- **Writer conflicts.** With the cap removed, concurrent writers for one event conflict on the conditional put, and each conflict costs a head re-query. The retry bound must keep exhaustion, which is the accepted-loss path, rare. Measure the conflict rate.
+- **Account concurrency.** An uncapped writer can use one slot per source-table shard. The earlier cap commit recorded the account's total concurrency as very tight, so check the quota and its headroom for the API Lambdas before removing the cap, and for the publisher's reservation of 1.
+- **Added latency.** Stream propagation and a second invocation put a hop between commit and publish. Estimated at a fraction of a second to a second, unmeasured. The publisher's zero batching window offsets part of it.
+- **Batching window.** The writer's two-second window delays every update up to two seconds, and live batches may hold one or two records, so it may add latency for little batching. Revisit the window with the batch-size measurement.
 
 ## Delivery sequence
 
 0. **First-load gap, client part (independent of v2):** instrument `HotLoad`, establish why the live feed did not supply the record, and implement subscribe-first with buffering. No timer-based workaround. The retained head message and replay (the rest of the fix) arrive with v2.
 1. Add frontend and HTTP-reader support for v2 events and frozen legacy events, including the replay route; backend output stays legacy.
 2. Deploy and validate the compatible frontend.
-3. Add conditional-put v2 envelope creation, used only for events created after cutover.
-4. Cut over in a test environment (raise `clientMinimumVersion` only after the frontend is verified) and verify contiguous sequences, gap recovery, replay, oversized records, retained-head behavior under the one-per-second limit and its cleanup at event end, first load of a long event through CloudFront, CCF final archives and the reconciliation barrier, IAM for every new permission, and full loading of legacy events.
+3. Add the conditional-put writer, the `distPublisher` and the stream on `DerbyDist`, used only for events created after cutover; remove the writer's concurrency cap and IoT permissions in the same change.
+4. Cut over in a test environment (raise `clientMinimumVersion` only after the frontend is verified) and verify contiguous sequences, gap recovery, replay, oversized records, publisher behavior (out-of-order delivery, retained-head monotonicity under the one-per-second limit, retries) and the retained message's cleanup at event end, concurrent writers racing for one event, first load of a long event through CloudFront, CCF final archives and the reconciliation barrier, IAM for every new permission, and full loading of legacy events.
 5. Cut over in production; existing events become frozen.
 6. Remove the legacy distribution write path in `dynamoMain.js` and the CCA path in `ccaMain.js` and `DdbUtils.js` at cutover; `ccaMain.js` keeps CCF only. Keep the legacy read path, now paginated, for as long as frozen events must remain loadable.
 
@@ -370,9 +387,10 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 
 - For each event, committed v2 envelope sequences begin at 1 and contain no gaps.
 - A failed conditional put consumes no sequence number, a stale head cache never produces a gap or an overwrite, and an unknown-outcome put does not produce a duplicate envelope within the lookback.
-- One Lambda invocation may safely produce envelopes for multiple events; a retry after partial failure creates no duplicates.
-- Oversized groups split into consecutively numbered, valid envelopes, and a retried invocation does not re-allocate sequences for sub-envelopes already committed within the lookback.
-- A publish failure is logged and alerted without failing the invocation. A storage write is retried in-process, then logged and alerted without failing the invocation. Retries after a function-level failure that partially completed must not republish older retained envelopes after a newer sequence: test a retry of a committed batch after a newer sequence has been committed and published, and confirm the retained head stays at the newer sequence and a client recovers the skipped sequence by replay.
+- One Lambda invocation may safely produce envelopes for multiple events; a retry after partial failure creates no duplicates. Concurrent writer invocations for the same event still produce contiguous sequences with no duplicate or missing number.
+- An envelope over the MQTT threshold is published as a fetch notice and is recoverable by replay. An envelope over the DynamoDB threshold splits into consecutively numbered envelopes, and a retried invocation does not re-allocate sequences for sub-envelopes already committed within the lookback.
+- A storage write is retried in-process, then logged and alerted without failing the writer invocation. A publish failure fails only the publisher invocation, is retried a bounded number of times by the stream, then logged and alerted; the writer is unaffected, a duplicate publish is ignored by the client, and a client recovers a lost message by replay.
+- The retained head never moves backward: an older envelope processed after a newer commit does not carry the retain flag, a cold publisher does not regress it, and a client recovers any skipped sequence by replay.
 - An oversized final update is recoverable from its retained fetch notice on live delivery and reconnect without a subsequent publish.
 - `getRaceHistory` returns a v2 event as envelopes `1..H` with seed `H`, across multiple query pages, and a stale cached response is repaired by the retained head and replay. The CCF final archive loads through `loadArchivedData`. Frozen legacy events still load in full. Replay returns the requested range, and requests a snapshot reload when the range has expired.
 - A client seeds `lastSequence` from its snapshot (`H` read before the envelope query) and does not spuriously replay on its first live envelope.
@@ -382,5 +400,5 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 - After the cutover deployment, `x-client-minimum` on `getRaceHistory` and the replay route is at least the first v2-capable frontend version, a client below it reloads on its next API call, and a client at or above it does not reload. No environment sets the minimum above its deployed frontend version.
 - Automated tests cover conditional-put conflicts, retries, duplicate delivery, gaps, replay, and loading both event formats.
 - **First-load gap:** a client that opens a v2 event right after a record was written shows that record within a bounded time after the pipeline distributes it (for example 10 seconds), with no manual refresh, whether the envelope was published before or after the subscription. The Playwright flows' `waitForHistory` setup step (in `frontend/e2e/support/fixture.js`) exists only to work around this gap; once it is closed, an e2e that opens the event with no setup wait and asserts the record appears within that bound, run in parallel at least 40 times with no failure, is the check, and the wait can be removed.
-- At most one retain-flagged publish per second reaches an event topic, and only the highest sequence per invocation is retained. After CCF completes, the topic's retained message is cleared and a subscribed client ignores the empty message.
+- At most one retain-flagged publish per second reaches an event topic, and only the highest committed sequence per publisher invocation is retained. After CCF completes, the topic's retained message is cleared and a subscribed client ignores the empty message.
 - A new subscriber receives the retained head envelope, and a head more than one ahead of `lastSequence` triggers replay.
