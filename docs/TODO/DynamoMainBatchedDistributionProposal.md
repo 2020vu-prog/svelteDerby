@@ -101,22 +101,22 @@ There is no separate counter or idempotency-marker item. The newest envelope is 
 - when the archiver marks the event archived it extends the config `TTL` by five years (`ArchiveUtils.js`). That update flows through the stream as an ordinary record, so its envelope, the newest one, carries the extended `TTL` and outlives the others; and
 - if no record in an envelope has a `TTL`, omit the attribute (the envelope never expires) and log it, rather than guessing a value.
 
-Expired items can remain readable until DynamoDB deletes them. Nothing reads an event's envelopes after expiry: an archived event loads from `archive.json`, and CCF is requested within the hour before the TTL. That one-hour margin is the same as today, so CCF must finish reading `1..H` within it, which is another reason to measure the size of a long event (open question 2).
+Expired items can remain readable until DynamoDB deletes them. Nothing reads an event's envelopes after expiry: an archived event loads from `archive.json`, and CCF is requested within the hour before the TTL. That one-hour margin is the same as today, so CCF must finish reading `1..H` within it, which is another reason to measure the size of a long event (see Known risks).
 
 ### First load, CloudFront caching and CCF final archives
 
 v2 drops the CCA consolidation. There is no checkpoint, no `PK: "CCA"` pointer, no S3 checkpoint object, no pruning of covered envelopes and no one-CCA-per-window lock, and `getRaceHistory` does not request a CCA for a v2 event. This removes the checkpoint pointer, the pruning-versus-allocator race and the restart-after-pruning reader rule, and the envelopes of an event form one contiguous, never-pruned range `1..H`.
 
-First load reads that whole range, and CloudFront absorbs the fan-out. `getRaceHistory` already sits behind CloudFront with a short cache (currently `max-age` 7 seconds). A cached response is safe to serve stale because it carries its own seed `H`: the client subscribes first, seeds `lastSequence = H`, and the retained head plus replay supply anything newer. A longer cache therefore costs only a longer replay, never lost data, and the cache duration becomes a tuning knob (open question 2).
+First load reads that whole range, and CloudFront absorbs the fan-out. `getRaceHistory` already sits behind CloudFront with a short cache (currently `max-age` 7 seconds). A cached response is safe to serve stale because it carries its own seed `H`: the client subscribes first, seeds `lastSequence = H`, and the retained head plus replay supply anything newer. A longer cache therefore costs only a longer replay, never lost data, and the cache duration becomes a tuning knob (see Known risks).
 
-This trades the CCA bound on first-load size for simplicity. Two limits apply and neither is measured yet (open question 2):
+This trades the CCA bound on first-load size for simplicity. Two limits apply and neither is measured yet (see Known risks):
 
 - **Response size.** The v2 reader returns every envelope through `H` in one response, and a synchronous Lambda response is capped at 6 MB (CloudFront compresses after that point). If a long event can exceed it, the client loads the history as sequence ranges through the replay route. Ranges below `H` are immutable, so those responses can be cached for a long time.
 - **Read cost.** Each CloudFront miss queries the whole range (1 MB per page, RCUs charged on item size). Caching bounds this to one miss per cache window per edge location.
 
 **CCF final archive.** CCF stays, as a one-time final export and not a checkpoint. After event writes stop, run the reconciliation barrier below, capture the final head `H`, read envelopes `1..H`, and write a complete `archive.json` in the shape expected by the archived-event loader. The records must keep their `at` so archive reconstruction can apply the same stale-update rule. Keep the legacy archive reader for frozen events.
 
-**Reconciliation barrier.** The stream gives no ordering across shards, and the existing 3-second sleep in `ArchiveUtils.js` is only a fixed wait. Writes stop at `TTL - 3600` (the API's frozen threshold, `checkIfFrozenOrArchived`), so by the time CCF runs the source table is stable and can be compared with the distribution:
+**Reconciliation barrier.** The stream gives no ordering across shards. Today `processExpiringEventConfig` (`ArchiveUtils.js`) marks the event `archived`, sleeps a fixed 3 seconds waiting for that update to reach `DerbyDist`, then sends the CCF request. The sleep is only a fixed wait, and the reconciliation below replaces it. Writes stop at `TTL - 3600` (the API's frozen threshold, `checkIfFrozenOrArchived`), so by the time CCF runs the source table is stable and can be compared with the distribution:
 
 1. Read the event's source items and take each item's `PK`, `SK` and latest `at` (how the event's items are enumerated, by entity type as the existing per-type queries do, is to be confirmed in implementation).
 2. Read envelopes `1..H` and take the latest `at` seen for each `PK`/`SK`.
@@ -132,7 +132,7 @@ v2 has no time-window read. The frontend never sends `loMicros` or `hiMicros` (`
 - **First load:** `getRaceHistory` returns all envelopes `1..H` in sequence order with the seed `H`. It is served through CloudFront.
 - **Gap fill:** the replay API reads an explicit sequence range, so a client that knows which sequences are missing requests exactly those (see Replay API).
 
-Both are `DS BETWEEN :lo AND :hi` on the v2 partition with `ConsistentRead = true`, a direct key condition. No timestamp lookup, binary search or index is needed. Verify no other caller (scripts, tests, other clients) sends a time window for an event (open question 1).
+Both are `DS BETWEEN :lo AND :hi` on the v2 partition with `ConsistentRead = true`, a direct key condition. No timestamp lookup, binary search or index is needed. No caller sends a time window for an event: the repo's only users are two manual probe scripts (`backend/test/recent.sh`, `backend/test/cfDriver.sh`), and nothing outside the repo uses it. The legacy path keeps accepting `loMicros`/`hiMicros` unchanged for frozen events; update those two scripts to stop passing `hiMicros` for v2 events.
 
 ### Frozen legacy events
 
@@ -157,7 +157,7 @@ For each event group (or sub-envelope, see below):
 5. **On success,** set `headSequence = next` and add `batchKey` to `recentBatchKeys`. **On `ConditionalCheckFailed`** (another writer took `next`, or the cache was stale) **or a timeout or network error** (unknown outcome): discard the event's cache entry and return to step 1, with bounded exponential backoff. The fresh lookback in step 1 also detects that this very put had in fact committed.
 6. Attempt MQTT publication under the failure policy below. On a retry that finds an already committed batch, apply the retained-head ordering rule before any publication.
 
-**Lookback bound.** The idempotency check sees only the newest K envelopes. A batch retried after more than K other envelopes have committed would be written again as a duplicate envelope. That is tolerated, because the client checks each record's `at` against the stored entity, even when the retry has a new envelope sequence. K must also be at least the largest number of sub-envelopes a single group can split into, or a retried split cannot see its own earlier sub-envelopes. The cold-start query cost scales with K and envelope size (RCUs are charged on item size, not projection), so K is tuned small (open question 2).
+**Lookback bound.** The idempotency check sees only the newest K envelopes. A batch retried after more than K other envelopes have committed would be written again as a duplicate envelope. That is tolerated, because the client checks each record's `at` against the stored entity, even when the retry has a new envelope sequence. K must also be at least the largest number of sub-envelopes a single group can split into, or a retried split cannot see its own earlier sub-envelopes. The cold-start query cost scales with K and envelope size (RCUs are charged on item size, not projection), so K is tuned small (see Known risks).
 
 The existing `dynamoMain` reserved concurrency of one serializes invocations, so no two invocations commit or publish concurrently. A failed batch can still be retried after another shard has advanced the same event, so serialization alone does not keep retained publication in sequence order across retries. The retained-head ordering rule below closes that gap, and it depends on the concurrency cap staying at one.
 
@@ -264,7 +264,7 @@ Deploy the compatible frontend first (Delivery steps 1-2). The cutover is then a
 
 Cutover happens when no event is live, because every existing event becomes frozen at that moment and receives no further writes or live distribution. The e2e flows on `test.rr1.us` create events through the API, so they exercise legacy behavior before cutover and v2 after it; run them against the post-cutover deployment.
 
-A stale cached client that opens a v2 event cannot parse envelopes. Legacy events are unaffected, since they are frozen and loaded from the snapshot. Decide whether that exposure is acceptable (it is limited to events created after cutover, opened by a client that missed the frontend update) or whether the snapshot should carry a minimum client version (open question 3).
+A stale cached client that opens a v2 event cannot parse envelopes. Legacy events are unaffected, since they are frozen and loaded from the snapshot. Decide whether that exposure is acceptable (it is limited to events created after cutover, opened by a client that missed the frontend update) or whether the snapshot should carry a minimum client version (open question 1).
 
 ## Code scope
 
@@ -305,7 +305,7 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
   - stop writing directly to the legacy partition for any event; frozen events are never written. v2 events get no CCA, pointer, pruning or lock;
   - share the paginated v2 range reader with `DdbUtils.js` and use it to produce the final CCF archive after the reconciliation barrier, which also reads the source table and backfills any missing items.
 - CloudFront configuration for `getRaceHistory` (to be located)
-  - choose the cache duration for v2 responses, now that a stale seed is safe (open question 2).
+  - choose the cache duration for v2 responses, now that a stale seed is safe (see Known risks).
 - `backend/test/runIntegrationTests.js`
   - update `expectedMqttMessageCount` and the per-message `PK`/`SK` shape assertions on the `derby/{orgId}/dist` topic, which assume exactly one MQTT message per source record.
 
@@ -322,11 +322,17 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
 
 ## Open questions
 
-1. Checked in the repo: no frontend or backend code sends `loMicros` or `hiMicros`. Only `backend/test/recent.sh` (live) and `backend/test/cfDriver.sh` (commented out) pass `hiMicros` to `getRaceHistory`, as manual cache-probing scripts. v2 needs no time window. Decide whether to drop those parameters from the legacy path at cutover or leave them for frozen events; either way update or remove the two scripts. Outside callers (bookmarks, external tools) cannot be ruled out from the repo.
-2. Batch-size measurement, lookback size K and cache sizing: record the distribution of records per invocation and per event on real traffic. K trades duplicate-envelope risk against cold-query read cost (which scales with envelope size), so also measure typical envelope sizes. Also measure the total stored size of a long event's envelopes `1..H` against the 6 MB Lambda response limit and the read cost per CloudFront miss, and choose the cache duration for `getRaceHistory`.
-3. Stale-client policy for v2 events: accept the limited exposure, or add a minimum client version to the snapshot.
-4. Retained-message quotas, pricing and cleanup when an event ends.
-5. Archived events, answered from the repo. `processExpiringEventConfig` (`ArchiveUtils.js`, called from `derbyMain.js`) sets `archived` on the expiring event config through `addSingle`, sleeps a fixed 3 seconds, then sends a CCF request. `ccaMain.js` reads the legacy `DerbyDist` partition with its own `ddbQueryRaceHistory()` and writes `archive/{orgIz}/{orgId}/archive.json` to S3, and `loadArchivedData` (`HotLoad.svelte`) fetches that file through the `/archive/*` CloudFront behavior. v2 events therefore need CCF to read envelopes `1..H` and write the same file shape. Nothing else reads `DerbyDist`. Note that the 3-second sleep is today's "completion barrier", and the comment in `ArchiveUtils.js` says it is waiting for the archive flag to propagate to `DerbyDist`. The reconciliation barrier replaces it.
+1. Stale-client policy for v2 events: accept the limited exposure, or add a minimum client version to the snapshot.
+2. Retained-message quotas, pricing and cleanup when an event ends.
+
+## Known risks (accepted, out of scope)
+
+Accepted as an ongoing risk for now and not addressed by this proposal: none of the following has been measured on real traffic.
+
+- **Batch size.** The 10-record cap and 2-second window mean live batches may often hold only one or two records, so goal 1 (fewer writes and publishes) may deliver little. Goal 2 does not depend on it.
+- **Lookback K and cache sizing.** K trades duplicate-envelope risk against cold-query read cost, which scales with envelope size. Choose K, the head-cache size and the safe split threshold from the first production numbers.
+- **Event size.** Total stored size of a long event's envelopes `1..H` against the 6 MB synchronous Lambda response limit, the read cost per CloudFront miss, the `getRaceHistory` cache duration, and whether CCF can read `1..H` within its one-hour margin. The fallback if an event exceeds the limit is loading history as sequence ranges through the replay route.
+- **Record size.** Whether any single record needs the fetch-notice and S3-overflow path.
 
 ## Delivery sequence
 
@@ -351,7 +357,7 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
 - A record with an older `at` in a newly sequenced envelope cannot overwrite a newer stored entity. The cursor still advances after processing.
 - A missing sequence causes deterministic fetch of exactly the missing envelopes through the uncached replay route.
 - Neither `dynamoMain.js` nor `ccaMain.js` writes to the legacy partition after cutover.
-- The stale-client policy chosen under open question 3 is implemented.
+- The stale-client policy chosen under open question 1 is implemented.
 - Automated tests cover conditional-put conflicts, retries, duplicate delivery, gaps, replay, and loading both event formats.
 - **First-load gap:** a client that opens a v2 event right after a record was written shows that record within a bounded time after the pipeline distributes it (for example 10 seconds), with no manual refresh, whether the envelope was published before or after the subscription. The Playwright flows' `waitForHistory` setup step (in `frontend/e2e/support/fixture.js`) exists only to work around this gap; once it is closed, an e2e that opens the event with no setup wait and asserts the record appears within that bound, run in parallel at least 40 times with no failure, is the check, and the wait can be removed.
 - A new subscriber receives the retained head envelope, and a head more than one ahead of `lastSequence` triggers replay.
