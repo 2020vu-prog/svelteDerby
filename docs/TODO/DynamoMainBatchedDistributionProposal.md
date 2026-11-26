@@ -1,6 +1,6 @@
 # Proposal: batched `dynamoMain` distribution with contiguous sequences
 
-Date: 2026-09-08. Revised 2026-11-19 after audit and review (sequence-range reads, idempotency, publish policy, replay API, frozen legacy events, retained head messages, single conditional-put allocation).
+Date: 2026-09-08. Revised 2026-11-26 after audit and review (sequence-range reads, idempotency, publish and storage failure policy, replay API, frozen legacy events, retained head messages and IoT limits, single conditional-put allocation, no CCA checkpointing, envelope TTL, reconciliation barrier, minimum client version).
 
 ## Objective
 
@@ -81,7 +81,7 @@ DynamoDB Streams invokes `dynamoMain` directly. Group valid records by `orgId` a
 
 The envelope is the stored replay unit. MQTT carries either the same envelope or a fetch notice for its sequence. `committedMicros` is the commit time, kept for diagnostics only; nothing orders or queries by it. `batchKey` is the idempotency key (see Contiguous sequence allocation); `sourceEventIds` is a diagnostic and its input.
 
-Ordering guarantee, stated precisely: envelopes are ordered by **commit order per event**. Records inside an envelope keep their order within the received Lambda batch. This does not promise source-write order across stream shards; that is no stronger than today's behavior. The Lambda assigns envelope sequences at commit. Cross-shard retry ordering remains a design question under Retained head message.
+Ordering guarantee, stated precisely: envelopes are ordered by **commit order per event**. Records inside an envelope keep their order within the received Lambda batch. This does not promise source-write order across stream shards; that is no stronger than today's behavior. The Lambda assigns envelope sequences at commit. Retries after a function-level failure can republish out of order across shards; the retained-head ordering rule under Retained head message covers that.
 
 ## Storage layout
 
@@ -105,7 +105,7 @@ Expired items can remain readable until DynamoDB deletes them. Nothing reads an 
 
 ### First load, CloudFront caching and CCF final archives
 
-v2 drops the CCA consolidation. There is no checkpoint, no `PK: "CCA"` pointer, no S3 checkpoint object, no pruning of covered envelopes and no one-CCA-per-window lock, and `getRaceHistory` does not request a CCA for a v2 event. This removes the checkpoint pointer, the pruning-versus-allocator race and the restart-after-pruning reader rule, and the envelopes of an event form one contiguous, never-pruned range `1..H`.
+CCA consolidation is disabled for every event, legacy and v2. There is no checkpoint, no new `PK: "CCA"` pointer, no S3 checkpoint object, no pruning or deletion of consolidated items and no one-CCA-per-window lock, and `getRaceHistory` never requests a CCA. This removes the checkpoint pointer, the pruning-versus-allocator race and the restart-after-pruning reader rule, and the envelopes of an event form one contiguous, never-pruned range `1..H`.
 
 First load reads that whole range, and CloudFront absorbs the fan-out. `getRaceHistory` already sits behind CloudFront with a short cache (currently `max-age` 7 seconds). A cached response is safe to serve stale because it carries its own seed `H`: the client subscribes first, seeds `lastSequence = H`, and the retained head plus replay supply anything newer. A longer cache therefore costs only a longer replay, never lost data, and the cache duration becomes a tuning knob (see Known risks).
 
@@ -138,7 +138,7 @@ Both are `DS BETWEEN :lo AND :hi` on the v2 partition with `ConsistentRead = tru
 
 An event is entirely legacy or entirely v2; the two never mix. Events that exist when this change is installed are frozen: they receive no further writes, no live distribution, and are only ever loaded in full from the legacy `DP = <orgId>` partition by the existing query, unchanged. Events created afterwards use v2 only, from their first write. There is therefore no dual-partition read, no merge-ordering rule, and no per-event live switch.
 
-Installing the new `dynamoMain` is the cutover, so no per-event format field is recorded. The reader chooses the path from the data: an event is legacy if its legacy `DP = <orgId>` partition has any record (a `Limit 1` query), otherwise v2. It runs exactly one of the two paths. A v2 event never writes the legacy partition, and an event with no records at all returns the same empty result on either path. The legacy check must come first, so a stray v2 envelope on a legacy event cannot hide its legacy data. The legacy path is retained read-only for as long as frozen events must remain loadable.
+Installing the new `dynamoMain` is the cutover, so no per-event format field is recorded. The reader chooses the path from the data: an event is legacy if its legacy `DP = <orgId>` partition has any record (a `Limit 1` query), otherwise v2. It runs exactly one of the two paths. A v2 event never writes the legacy partition, and an event with no records at all returns the same empty result on either path. The legacy check must come first, so a stray v2 envelope on a legacy event cannot hide its legacy data. The legacy path is retained read-only for as long as frozen events must remain loadable. Because CCA is disabled, the legacy reader no longer relies on consolidation to stay small: it follows `LastEvaluatedKey` to read the whole partition (today it makes one `Query` call and silently drops anything past 1 MB, which consolidation was keeping from mattering). Existing `PK: "CCA"` pointer items remain in the partition and the client's `loadCcaHistory` continues to read them; nothing creates new ones.
 
 ## Contiguous sequence allocation
 
@@ -154,7 +154,7 @@ For each event group (or sub-envelope, see below):
 2. **Idempotency check.** If `batchKey` is in `recentBatchKeys`, the envelope is already committed: `GetItem` it by its sequence and go to step 6. Do not allocate.
 3. `next = headSequence + 1`; `committedMicros = now`.
 4. `PutItem` the envelope at `DS = next` with `ConditionExpression = attribute_not_exists(DS)`.
-5. **On success,** set `headSequence = next` and add `batchKey` to `recentBatchKeys`. **On `ConditionalCheckFailed`** (another writer took `next`, or the cache was stale) **or a timeout or network error** (unknown outcome): discard the event's cache entry and return to step 1, with bounded exponential backoff. The fresh lookback in step 1 also detects that this very put had in fact committed.
+5. **On success,** set `headSequence = next` and add `batchKey` to `recentBatchKeys`. **On `ConditionalCheckFailed`** (another writer took `next`, or the cache was stale) **or a timeout or network error** (unknown outcome): discard the event's cache entry and return to step 1, with bounded exponential backoff. The fresh lookback in step 1 also detects that this very put had in fact committed. When the bound is exhausted, see Failure semantics.
 6. Attempt MQTT publication under the failure policy below. On a retry that finds an already committed batch, apply the retained-head ordering rule before any publication.
 
 **Lookback bound.** The idempotency check sees only the newest K envelopes. A batch retried after more than K other envelopes have committed would be written again as a duplicate envelope. That is tolerated, because the client checks each record's `at` against the stored entity, even when the retry has a new envelope sequence. K must also be at least the largest number of sub-envelopes a single group can split into, or a retried split cannot see its own earlier sub-envelopes. The cold-start query cost scales with K and envelope size (RCUs are charged on item size, not projection), so K is tuned small (see Known risks).
@@ -183,7 +183,7 @@ The binding limit is IoT's 128 KB message size, not DynamoDB's 400 KB item size.
 
 Splitting happens before sequence allocation, so each committed sequence can be published inline or represented by a fetch notice. Splitting must be deterministic for a given batch (same records, same threshold, same `subIndex` assignment) so the `batchKey` for `(sourceEventIds, subIndex)` identifies the same sub-envelope on retry. A retry reuses committed sub-envelopes found in the lookback, then allocates any remaining sequences. Apply the retained head ordering rule when retrying publication.
 
-If one record exceeds the MQTT threshold, commit it as its own sequence and publish a small retained v2 notice with `orgId`, `sequence`, and `fetchRequired: true`. Check that the full stored envelope fits DynamoDB including metadata. If it does not fit, store the payload under an immutable S3 key before committing a DynamoDB envelope with its reference. The replay and snapshot readers resolve that reference.
+If one record exceeds the MQTT threshold, commit it as its own sequence and publish a small v2 notice with `orgId`, `sequence`, and `fetchRequired: true` (retained when it is the highest sequence, like any other envelope). Check that the full stored envelope fits DynamoDB including metadata. If it does not fit, store the payload under an immutable S3 key before committing a DynamoDB envelope with its reference. The replay and snapshot readers resolve that reference.
 
 ## Client changes
 
@@ -195,8 +195,9 @@ The new message path should:
 2. track the last applied v2 sequence per event (`lastSequence`);
 3. ignore a sequence `<= lastSequence`;
 4. when `sequence > lastSequence + 1`, fetch the missing envelopes with the replay API (below), apply them in order, then apply the live envelope;
-5. for a fetch notice, replay from `lastSequence + 1` through the advertised sequence inclusive, even when the notice is the next expected sequence; and
-6. load frozen legacy events from their snapshot only. Legacy single-record live payloads need no support because frozen events receive no live messages.
+5. for a fetch notice, replay from `lastSequence + 1` through the advertised sequence inclusive, even when the notice is the next expected sequence;
+6. ignore an empty (zero-byte) message, which is how a retained message is cleared at event end; and
+7. load frozen legacy events from their snapshot only. Legacy single-record live payloads need no support because frozen events receive no live messages.
 
 ### Source entity revisions
 
@@ -248,7 +249,7 @@ Caveats and requirements:
 
 - **Publication ordering rule:** the retained head must never move backward.
   1. A fresh commit publishes its envelopes in sequence order.
-  2. A retry that finds its batch already committed (via `batchKey`) publishes an envelope only if that envelope's sequence equals the event's current head, read with a consistent `Query` just before publishing. Otherwise it skips publication.
+  2. A retry that finds its batch already committed (via `batchKey`) publishes an envelope (with the retain flag if it is the highest in its group) only if that envelope's sequence equals the event's current head, read with a consistent `Query` just before publishing. Otherwise it skips publication.
   3. A skipped publication needs no repair. A live client sees the gap at the next sequence and replays it, and a later subscriber receives the newer retained head.
   4. For a split batch only the final sub-envelope can be the head, so a retry publishes a sub-envelope only if it is the head. Earlier sub-envelopes are recovered by replay.
   5. The read and the publish are two steps. The rule is safe only because `reserved_concurrent_executions = 1` leaves no other invocation to commit or publish between them. Raising the cap makes it a real race again and requires a different mechanism, so the cap is a documented requirement of this design.
@@ -256,17 +257,17 @@ Caveats and requirements:
 - **Splitting:** sub-envelopes are published in sequence order, so the final retained message is the highest sequence.
 - **Retained publish rate limit.** AWS IoT Core accepts at most 1 retain-flagged publish per second to the same topic (not adjustable), and 500 per second per account (50 in some regions). A throttled publish is rejected entirely, so the live delivery of that envelope is lost with it. Two rules keep v2 under the limit:
   1. Only the highest sequence for an event in an invocation is published with retain. Earlier envelopes and sub-envelopes of a split go out without it. This is enough, because a retained head above the client's `lastSequence` makes the client replay everything in between, including any oversized-record fetch notice that was not itself retained.
-  2. Per event topic, keep retained publishes at least one second apart. Invocations are serialized (`reserved_concurrent_executions = 1`), so the handler remembers the time of the last retained publish per topic in memory and waits out the remainder before publishing, within the invocation timeout. A throttled retained publish is otherwise handled like any publish failure: logged, alerted and not retried.
+  2. Per event topic, keep retained publishes at least one second apart. Invocations are serialized (`reserved_concurrent_executions = 1`), so the handler remembers the time of the last retained publish per topic in memory and waits out the remainder before publishing, within the invocation timeout. A throttled retained publish is otherwise handled like any publish failure: logged, alerted and not retried. The spacing also caps a busy event at roughly one invocation per second (see Known risks).
 - **IAM:** publishing with retain needs `iot:RetainPublish` as well as `iot:Publish`, both on the `derby/{orgId}/dist` topic resource.
 - **Lifecycle and quotas:** there is one retained message per event topic, replaced on each retained publish. AWS keeps a retained message for up to three years after it was last updated or accessed, and the default account limit is 500,000 retained messages (100,000 in some regions; adjustable). At the limit, retained publishes with a payload are throttled. Check the account's actual limit and region against the number of event topics created per year. AWS documents no separate storage charge for retained messages in the pages reviewed; publishes are billed as ordinary messages, and the pricing page should be confirmed before rollout.
-- **Cleanup at event end:** after CCF has written `archive.json`, publish a zero-byte payload with the retain flag set to `derby/{orgId}/dist`. That deletes the retained message, and subscribers receive the empty message too, so the client's message handler must ignore an empty payload instead of trying to parse it. The publisher needs `iot:Publish` and `iot:RetainPublish` (`ccaMain.js` does not have them today). A failed cleanup is logged and leaves one stale retained message, which the three-year expiry removes. Test that an empty payload without the retain flag does not delete the message, as the documentation implies, before relying on it.
+- **Cleanup at event end:** after CCF has written `archive.json`, publish a zero-byte payload with the retain flag set to `derby/{orgId}/dist`. That deletes the retained message, and subscribers receive the empty message too, so the client's message handler must ignore an empty payload instead of trying to parse it. The publisher needs `iot:Publish` and `iot:RetainPublish` (`ccaMain.js` does not have them today, and also needs the IoT data endpoint setting). A failed cleanup is logged and leaves one stale retained message, which the three-year expiry removes. Test that an empty payload without the retain flag does not delete the message, as the documentation implies, before relying on it.
 - **Size:** the 128 KB message limit applies to retained messages.
 
 ### Cutover and stale clients
 
 Deploy the compatible frontend first (Delivery steps 1-2). The cutover is then a single backend deployment after which newly created events are v2. Because an event is exclusively one format, v2 envelopes use the existing `derby/{orgId}/dist` topic; no new topic is needed.
 
-Cutover happens when no event is live, because every existing event becomes frozen at that moment and receives no further writes or live distribution. The e2e flows on `test.rr1.us` create events through the API, so they exercise legacy behavior before cutover and v2 after it; run them against the post-cutover deployment.
+Cutover happens when no event is live, because every existing event becomes frozen at that moment and receives no further writes or live distribution. CCA is disabled in the same deployment, so consolidation state at cutover is final: before cutover, read each non-archived legacy event once so its pending CCA runs (it is rate-limited to one per 20 minutes), and confirm the CCA/CCF queue has drained. The e2e flows on `test.rr1.us` create events through the API, so they exercise legacy behavior before cutover and v2 after it; run them against the post-cutover deployment.
 
 A stale cached client that opens a v2 event cannot parse envelopes. Legacy events are unaffected, since they are frozen and loaded from the snapshot.
 
@@ -286,6 +287,7 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
   - set the envelope's `TTL` to the maximum record `TTL`, omitting it and logging when none is present;
   - replace per-record propagation with validation, grouping, deterministic splitting, cached head state, idempotency check, conditional-put allocation, and ordered publishing;
   - retain source order within each event;
+  - publish every envelope, but set the retain flag only on the highest sequence per event per invocation, keep retained publishes to one per second per topic, and apply the retained-head ordering rule (consistent head read) before publishing a retried batch;
   - retry storage writes in-process with bounded backoff, then catch, log and emit a metric without failing the invocation; log and alert on publish failures the same way; alarm on both metrics.
 - `backend/modules/lambdaDynamo/src/dynamoMain.test.js`
   - multiple records for one event;
@@ -298,15 +300,16 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
   - storage retries exhaust: the error is logged, the metric is emitted, the next event group is still processed, and the invocation succeeds;
   - payload splitting, deterministic `subIndex`, resume after partial sub-envelope commit, K at least the max split count, and publish order;
   - publish failure is logged and alerted, stored data remains replayable, and the invocation continues without a publish-triggered retry;
+  - only the highest sequence per event per invocation is published with retain, retained publishes to one topic are at least one second apart, and a retry of a committed batch after a newer sequence does not move the retained head backward;
   - malformed, `REMOVE`, and records missing an `orgId` remain non-blocking.
 - `backend/modules/lambdaDynamo/main.tf`
-  - grant `iot:Publish` and `iot:RetainPublish` on the event topics for retained head messages, publish the retain flag only on the highest sequence per event per invocation, and keep retained publishes to one per second per topic;
+  - grant `iot:Publish` and `iot:RetainPublish` on the event topics for retained head messages;
   - grant `dynamodb:PutItem`, `dynamodb:Query` and `dynamodb:GetItem` on the table. No transaction permissions are needed; strong consistency is a request parameter;
   - no format field or cutover flag: installation is the cutover and the reader chooses legacy or v2 from the legacy partition (Frozen legacy events).
 - `backend/dynamo.tf`
-  - retain the direct DynamoDB Streams trigger, keep the stream mapping's retry settings at their defaults, add alarms on `IteratorAge`, function errors and the logged storage and publish error metrics, and implement the retained-head ordering rule (consistent head read before publishing a retried batch).
+  - retain the direct DynamoDB Streams trigger, keep the stream mapping's retry settings at their defaults, and add alarms on `IteratorAge`, function errors and the logged storage and publish error metrics.
 - `backend/modules/lambdaDerby/src/DdbUtils.js`
-  - update `ddbQueryRaceHistory()` to select the legacy or v2 path by the event's format; the legacy path is unchanged, and the v2 path returns envelopes `1..H` followed by the `DistV2` seed item, per the Seeding section, and never requests a CCA for a v2 event;
+  - update `ddbQueryRaceHistory()` to select the legacy or v2 path by the event's format; remove its `requestCC(..., "CCA")` call for every event; the legacy path otherwise keeps its query and additionally follows `LastEvaluatedKey` so it no longer truncates at 1 MB; and the v2 path returns envelopes `1..H` followed by the `DistV2` seed item, per the Seeding section, and never requests a CCA for a v2 event;
   - add the replay query for the new route.
 - `backend/modules/lambdaDerby/src/derbyMain.js`
   - add the replay route;
@@ -316,7 +319,8 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
 - Terraform for the replay route (the API and CloudFront configuration files, to be located)
   - add a CloudFront behavior for `getDist` with caching disabled (or `no-store` honored), separate from the cached `getRaceHistory` behavior, plus any API Gateway or Lambda routing and IAM it needs.
 - `backend/modules/lambdaSqs/src/ccaMain.js`
-  - stop writing directly to the legacy partition for any event; frozen events are never written. v2 events get no CCA, pointer, pruning or lock;
+  - remove the CCA path entirely: the CCA branch, the optimistic one-per-window lock (`throwIfRecentCcaRequested` and its helpers), the `PK: "CCA"` pointer write and the bulk delete of consolidated items. `ccaMain.js` then writes nothing to `DerbyDist`;
+  - keep CCF. For a legacy event it reads the partition tail plus the latest existing CCA S3 object (as today) and writes only `archive.json`, with no pointer and no deletes. For a v2 event there is no CCA object;
   - after the final archive is written, publish a retained zero-byte payload to `derby/{orgId}/dist` to delete the event's retained message (needs `iot:Publish` and `iot:RetainPublish` in `backend/modules/lambdaSqs/main.tf`);
   - share the paginated v2 range reader with `DdbUtils.js` and use it to produce the final CCF archive after the reconciliation barrier, which also reads the source table and backfills any missing items.
 - CloudFront configuration for `getRaceHistory` (to be located)
@@ -348,7 +352,9 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 - **Batch size.** The 10-record cap and 2-second window mean live batches may often hold only one or two records, so goal 1 (fewer writes and publishes) may deliver little. Goal 2 does not depend on it.
 - **Lookback K and cache sizing.** K trades duplicate-envelope risk against cold-query read cost, which scales with envelope size. Choose K, the head-cache size and the safe split threshold from the first production numbers.
 - **Event size.** Total stored size of a long event's envelopes `1..H` against the 6 MB synchronous Lambda response limit, the read cost per CloudFront miss, the `getRaceHistory` cache duration, and whether CCF can read `1..H` within its one-hour margin. The fallback if an event exceeds the limit is loading history as sequence ranges through the replay route.
+- **Unconsolidated legacy events.** With CCA disabled, a frozen legacy event keeps whatever consolidation state it had at cutover. A large unconsolidated tail loads slower and could approach the 6 MB response limit. The pre-cutover read of each non-archived event reduces this, and the paginated reader prevents silent truncation.
 - **Record size.** Whether any single record needs the fetch-notice and S3-overflow path.
+- **Retained-publish spacing.** Waiting one second between retained publishes to a topic, with invocations serialized, caps a busy event at about one invocation per second, so roughly the batch size in records per second. Faster sustained traffic grows `IteratorAge` (alarmed). Raise the batch size or revisit the spacing if measurement shows it matters.
 
 ## Delivery sequence
 
@@ -356,9 +362,9 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 1. Add frontend and HTTP-reader support for v2 events and frozen legacy events, including the replay route; backend output stays legacy.
 2. Deploy and validate the compatible frontend.
 3. Add conditional-put v2 envelope creation, used only for events created after cutover.
-4. Cut over in a test environment (raise `clientMinimumVersion` only after the frontend is verified) and verify contiguous sequences, gap recovery, replay, oversized records, first load of a long event through CloudFront, CCF final archives, and full loading of legacy events.
+4. Cut over in a test environment (raise `clientMinimumVersion` only after the frontend is verified) and verify contiguous sequences, gap recovery, replay, oversized records, retained-head behavior under the one-per-second limit and its cleanup at event end, first load of a long event through CloudFront, CCF final archives and the reconciliation barrier, IAM for every new permission, and full loading of legacy events.
 5. Cut over in production; existing events become frozen.
-6. Remove the legacy write paths in `dynamoMain.js` and `ccaMain.js` at cutover. Keep the legacy read path for as long as frozen events must remain loadable.
+6. Remove the legacy distribution write path in `dynamoMain.js` and the CCA path in `ccaMain.js` and `DdbUtils.js` at cutover; `ccaMain.js` keeps CCF only. Keep the legacy read path, now paginated, for as long as frozen events must remain loadable.
 
 ## Acceptance criteria
 
@@ -372,7 +378,7 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 - A client seeds `lastSequence` from its snapshot (`H` read before the envelope query) and does not spuriously replay on its first live envelope.
 - A record with an older `at` in a newly sequenced envelope cannot overwrite a newer stored entity. The cursor still advances after processing.
 - A missing sequence causes deterministic fetch of exactly the missing envelopes through the uncached replay route.
-- Neither `dynamoMain.js` nor `ccaMain.js` writes to the legacy partition after cutover.
+- Neither `dynamoMain.js` nor `ccaMain.js` writes to `DerbyDist` after cutover, and `getRaceHistory` never requests a CCA. A large frozen legacy event still loads in full, across multiple query pages, through the existing `loadCcaHistory` pointer when one exists.
 - After the cutover deployment, `x-client-minimum` on `getRaceHistory` and the replay route is at least the first v2-capable frontend version, a client below it reloads on its next API call, and a client at or above it does not reload. No environment sets the minimum above its deployed frontend version.
 - Automated tests cover conditional-put conflicts, retries, duplicate delivery, gaps, replay, and loading both event formats.
 - **First-load gap:** a client that opens a v2 event right after a record was written shows that record within a bounded time after the pipeline distributes it (for example 10 seconds), with no manual refresh, whether the envelope was published before or after the subscription. The Playwright flows' `waitForHistory` setup step (in `frontend/e2e/support/fixture.js`) exists only to work around this gap; once it is closed, an e2e that opens the event with no setup wait and asserts the record appears within that bound, run in parallel at least 40 times with no failure, is the check, and the wait can be removed.
