@@ -53,7 +53,7 @@ A record written a few seconds before a client opens the event can be missing fr
 **Relationship to this proposal.** A record that is committed but not yet distributed is not lost: when the Lambda runs it is published, and a client that is subscribed by then receives it live. It is lost only if it is published _before_ the client's subscription is live and the snapshot, read earlier, did not include it. The first-load gap is therefore closed by making sure every committed envelope reaches the client by one of three routes, with no timer and no source-of-truth watermark:
 
 1. **Subscribe first.** The client subscribes and confirms, buffering live messages, _before_ taking the snapshot; it then applies the snapshot and the buffer, ignoring duplicates by sequence (for a legacy event, which carries no sequence, duplicates are harmless because entity application is idempotent). Verify what `HotLoad` does today. If it already does this, the dropped live message is the bug to find.
-2. **Retained head message.** Each envelope is published with the MQTT retain flag, so a new subscriber immediately receives the latest envelope for the event (see Retained head message below).
+2. **Retained head message.** Every envelope is published, and the highest sequence for the event in each invocation carries the MQTT retain flag, so a new subscriber immediately receives the latest envelope for the event (see Retained head message below).
 3. **Sequence replay.** If the retained or live envelope is more than one ahead of the client's `lastSequence`, the client fetches the missing envelopes through the replay API.
 
 A record written moments before a client opens is eventual, not instant: it appears once the pipeline has distributed it (a few seconds). The acceptance criterion is bounded eventual presence (see Acceptance criteria).
@@ -235,7 +235,7 @@ Snapshot loading flattens the event's records (legacy records, or v2 envelopes i
 
 ### Retained head message
 
-Every inline envelope or fetch notice is published with the retain flag, so the retained message on `derby/{orgId}/dist` identifies the highest successfully published sequence for the event. On subscribe, a client receives it immediately and compares its `sequence` to `lastSequence`:
+Every inline envelope or fetch notice is published, and the highest one for the event in an invocation also carries the retain flag (see the rate limit below), so the retained message on `derby/{orgId}/dist` identifies the highest successfully published sequence for the event. On subscribe, a client receives it immediately and compares its `sequence` to `lastSequence`:
 
 - `sequence <= lastSequence`: already applied; ignore.
 - Fetch notice above `lastSequence`: replay through the advertised sequence inclusive.
@@ -254,8 +254,12 @@ Caveats and requirements:
   5. The read and the publish are two steps. The rule is safe only because `reserved_concurrent_executions = 1` leaves no other invocation to commit or publish between them. Raising the cap makes it a real race again and requires a different mechanism, so the cap is a documented requirement of this design.
   Publish errors themselves do not trigger invocation retries, and neither do exhausted storage retries, so this rule matters for retries after function-level failures.
 - **Splitting:** sub-envelopes are published in sequence order, so the final retained message is the highest sequence.
-- **IAM:** publishing with retain needs `iot:RetainPublish` in addition to publish; verify.
-- **Lifecycle:** retained messages persist until cleared, leaving one per event topic. Check IoT retained-message quotas and pricing and decide whether to clear a topic when an event ends.
+- **Retained publish rate limit.** AWS IoT Core accepts at most 1 retain-flagged publish per second to the same topic (not adjustable), and 500 per second per account (50 in some regions). A throttled publish is rejected entirely, so the live delivery of that envelope is lost with it. Two rules keep v2 under the limit:
+  1. Only the highest sequence for an event in an invocation is published with retain. Earlier envelopes and sub-envelopes of a split go out without it. This is enough, because a retained head above the client's `lastSequence` makes the client replay everything in between, including any oversized-record fetch notice that was not itself retained.
+  2. Per event topic, keep retained publishes at least one second apart. Invocations are serialized (`reserved_concurrent_executions = 1`), so the handler remembers the time of the last retained publish per topic in memory and waits out the remainder before publishing, within the invocation timeout. A throttled retained publish is otherwise handled like any publish failure: logged, alerted and not retried.
+- **IAM:** publishing with retain needs `iot:RetainPublish` as well as `iot:Publish`, both on the `derby/{orgId}/dist` topic resource.
+- **Lifecycle and quotas:** there is one retained message per event topic, replaced on each retained publish. AWS keeps a retained message for up to three years after it was last updated or accessed, and the default account limit is 500,000 retained messages (100,000 in some regions; adjustable). At the limit, retained publishes with a payload are throttled. Check the account's actual limit and region against the number of event topics created per year. AWS documents no separate storage charge for retained messages in the pages reviewed; publishes are billed as ordinary messages, and the pricing page should be confirmed before rollout.
+- **Cleanup at event end:** after CCF has written `archive.json`, publish a zero-byte payload with the retain flag set to `derby/{orgId}/dist`. That deletes the retained message, and subscribers receive the empty message too, so the client's message handler must ignore an empty payload instead of trying to parse it. The publisher needs `iot:Publish` and `iot:RetainPublish` (`ccaMain.js` does not have them today). A failed cleanup is logged and leaves one stale retained message, which the three-year expiry removes. Test that an empty payload without the retain flag does not delete the message, as the documentation implies, before relying on it.
 - **Size:** the 128 KB message limit applies to retained messages.
 
 ### Cutover and stale clients
@@ -296,7 +300,8 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
   - publish failure is logged and alerted, stored data remains replayable, and the invocation continues without a publish-triggered retry;
   - malformed, `REMOVE`, and records missing an `orgId` remain non-blocking.
 - `backend/modules/lambdaDynamo/main.tf`
-  - grant `iot:RetainPublish` for retained head messages (verify), and `dynamodb:PutItem`, `dynamodb:Query` and `dynamodb:GetItem` on the table. No transaction permissions are needed; strong consistency is a request parameter;
+  - grant `iot:Publish` and `iot:RetainPublish` on the event topics for retained head messages, publish the retain flag only on the highest sequence per event per invocation, and keep retained publishes to one per second per topic;
+  - grant `dynamodb:PutItem`, `dynamodb:Query` and `dynamodb:GetItem` on the table. No transaction permissions are needed; strong consistency is a request parameter;
   - no format field or cutover flag: installation is the cutover and the reader chooses legacy or v2 from the legacy partition (Frozen legacy events).
 - `backend/dynamo.tf`
   - retain the direct DynamoDB Streams trigger, keep the stream mapping's retry settings at their defaults, add alarms on `IteratorAge`, function errors and the logged storage and publish error metrics, and implement the retained-head ordering rule (consistent head read before publishing a retried batch).
@@ -312,6 +317,7 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
   - add a CloudFront behavior for `getDist` with caching disabled (or `no-store` honored), separate from the cached `getRaceHistory` behavior, plus any API Gateway or Lambda routing and IAM it needs.
 - `backend/modules/lambdaSqs/src/ccaMain.js`
   - stop writing directly to the legacy partition for any event; frozen events are never written. v2 events get no CCA, pointer, pruning or lock;
+  - after the final archive is written, publish a retained zero-byte payload to `derby/{orgId}/dist` to delete the event's retained message (needs `iot:Publish` and `iot:RetainPublish` in `backend/modules/lambdaSqs/main.tf`);
   - share the paginated v2 range reader with `DdbUtils.js` and use it to produce the final CCF archive after the reconciliation barrier, which also reads the source table and backfills any missing items.
 - CloudFront configuration for `getRaceHistory` (to be located)
   - choose the cache duration for v2 responses, now that a stale seed is safe (see Known risks).
@@ -325,6 +331,7 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
   - apply envelope records in order, replacing the in-memory-only `lastUpdate` check in `applyEntityToHist` with the Dexie `at` guard (`bulkGet`, skip when `stored.at > record.at`, `bulkPut` the rest) for live and replayed records, and resolve fetch notices through replay;
   - detect duplicate and missing sequences and fill gaps via the replay API;
   - seed `lastSequence` from the snapshot's `DistV2` item;
+  - ignore an empty (zero-byte) message on the distribution topic;
   - no change to the version check: the existing `x-client-minimum` interceptor in `stores.js` handles stale bundles.
 - Tests and integration fixtures
   - loading a frozen legacy event in full, and a v2 event with live envelopes (never mixed);
@@ -332,7 +339,7 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
 
 ## Open questions
 
-1. Retained-message quotas, pricing and cleanup when an event ends.
+None. Measurement items are recorded under Known risks.
 
 ## Known risks (accepted, out of scope)
 
@@ -369,4 +376,5 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 - After the cutover deployment, `x-client-minimum` on `getRaceHistory` and the replay route is at least the first v2-capable frontend version, a client below it reloads on its next API call, and a client at or above it does not reload. No environment sets the minimum above its deployed frontend version.
 - Automated tests cover conditional-put conflicts, retries, duplicate delivery, gaps, replay, and loading both event formats.
 - **First-load gap:** a client that opens a v2 event right after a record was written shows that record within a bounded time after the pipeline distributes it (for example 10 seconds), with no manual refresh, whether the envelope was published before or after the subscription. The Playwright flows' `waitForHistory` setup step (in `frontend/e2e/support/fixture.js`) exists only to work around this gap; once it is closed, an e2e that opens the event with no setup wait and asserts the record appears within that bound, run in parallel at least 40 times with no failure, is the check, and the wait can be removed.
+- At most one retain-flagged publish per second reaches an event topic, and only the highest sequence per invocation is retained. After CCF completes, the topic's retained message is cleared and a subscribed client ignores the empty message.
 - A new subscriber receives the retained head envelope, and a head more than one ahead of `lastSequence` triggers replay.
