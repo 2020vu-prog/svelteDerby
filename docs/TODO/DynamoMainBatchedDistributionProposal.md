@@ -1,6 +1,6 @@
 # Proposal: batched `dynamoMain` distribution with contiguous sequences
 
-Date: 2026-09-08. Revised 2026-11-26 after audit and review (sequence-range reads, idempotency, a committing writer and a stream-fed publisher, storage and publish failure policy, replay API, frozen legacy events, retained head messages and IoT limits, single conditional-put allocation, no CCA checkpointing, envelope TTL, reconciliation barrier, minimum client version).
+Date: 2026-09-08. Revised 2026-11-26 after audit and review (sequence-range reads, tolerated duplicate envelopes, a committing writer and a stream-fed publisher, storage and publish failure policy, replay API, frozen legacy events, retained head messages and IoT limits, single conditional-put allocation, no CCA checkpointing, envelope TTL, reconciliation barrier, minimum client version).
 
 ## Objective
 
@@ -70,7 +70,6 @@ DynamoDB Streams invokes `dynamoMain` directly. Group valid records by `orgId` a
   "orgId": "Test.12345",
   "sequence": 4821,
   "committedMicros": 1790000000000000,
-  "batchKey": "<sha256 hex of orgId, sourceEventIds, subIndex>",
   "sourceEventIds": ["event-1", "event-2"],
   "records": [
     { "PK": "Test.12345:Race", "SK": "1" },
@@ -79,7 +78,7 @@ DynamoDB Streams invokes `dynamoMain` directly. Group valid records by `orgId` a
 }
 ```
 
-The envelope is the stored replay unit. MQTT carries either the same envelope or a fetch notice for its sequence. `committedMicros` is the commit time, kept for diagnostics only; nothing orders or queries by it. `batchKey` is the idempotency key (see Contiguous sequence allocation); `sourceEventIds` is a diagnostic and its input. The publisher, not the writer, sends the MQTT message.
+The envelope is the stored replay unit. MQTT carries either the same envelope or a fetch notice for its sequence. `committedMicros` is the commit time, kept for diagnostics only; nothing orders or queries by it. `sourceEventIds` is a diagnostic. The publisher, not the writer, sends the MQTT message.
 
 Ordering guarantee, stated precisely: envelopes are ordered by **commit order per event**. Records inside an envelope keep their order within the received Lambda batch, and writes to one source item stay in order because they share a stream shard. This does not promise source-write order across stream shards; that is no stronger than today's behavior. The writer assigns envelope sequences at commit, and concurrent writers are serialized by the conditional put. The publisher may see envelopes out of sequence order, so clients order by sequence and the publisher's retained-head rule keeps the retained message from moving backward.
 
@@ -89,10 +88,10 @@ Do not mix the new contiguous sequence with the existing epoch-microsecond `DS` 
 
 ```text
 Envelope: DP = "v2#<orgId>", DS = <sequence>
-          attrs: committedMicros, batchKey, sourceEventIds, records, TTL
+          attrs: committedMicros, sourceEventIds, records, TTL
 ```
 
-There is no separate counter or idempotency-marker item. The newest envelope is the head: its `DS` is the current sequence. `DS` stays numeric, matching the current `DerbyDist` schema. A separate partition keeps v2 out of ordinary event-history queries on the legacy partition.
+There is no separate counter or marker item. The newest envelope is the head: its `DS` is the current sequence. `DS` stays numeric, matching the current `DerbyDist` schema. A separate partition keeps v2 out of ordinary event-history queries on the legacy partition.
 
 **Stream.** Enable a DynamoDB stream (`NEW_IMAGE`) on `DerbyDist`; it is disabled today. Only `INSERT` records whose `DP` begins `v2#` are delivered to the publisher, through an event filter on the mapping, so legacy items, TTL deletions and any other writes never invoke it.
 
@@ -146,20 +145,19 @@ Installing the new `dynamoMain` is the cutover, so no per-event format field is 
 
 Each envelope is one conditional `PutItem` at `DS = headSequence + 1` with `attribute_not_exists(DS)`. Two writers racing for the same number collide instead of both succeeding, and a failed put consumes nothing, so committed envelopes remain contiguous without a counter item or a transaction.
 
-`batchKey` is a SHA-256 hex digest of `(orgId, sourceEventIds, subIndex)` and is stored on the envelope. It is the idempotency key.
+The writer does not deduplicate. A retried batch may commit again as a new envelope with a new sequence. That is tolerated (see Duplicate envelopes below).
 
-**Head cache.** The Lambda keeps, per event in memory, `{ headSequence, recentBatchKeys }` (batch key to sequence, for the last K envelopes). The cache is bounded (LRU with a size cap); eviction just costs one cold query. It is only a hint; correctness comes from the conditional put. A stale cache can never exceed the true head, so it can only attempt a number that already exists, which fails the condition. It cannot produce a gap or an overwrite. (This holds only while the head envelope is never deleted; see Retention.)
+**Head cache.** The Lambda keeps, per event in memory, `headSequence`. The cache is bounded (LRU with a size cap); eviction just costs one cold query. It is only a hint; correctness comes from the conditional put. A stale cache can never exceed the true head, so it can only attempt a number that already exists, which fails the condition. It cannot produce a gap or an overwrite. (This holds only while the head envelope is never deleted; see Retention.)
 
 For each event group (or sub-envelope, see below):
 
-1. **Load head state.** Use the cache if present. Otherwise (first write for the event after a cold start, or after a conflict) do one consistent `Query` of the newest K envelopes (`ScanIndexForward = false`, `Limit = K`, `ConsistentRead`), and fill `headSequence` and `recentBatchKeys`. An event with no envelopes has `headSequence = 0`.
-2. **Idempotency check.** If `batchKey` is in `recentBatchKeys`, the envelope is already committed: `GetItem` it by its sequence and go to step 6. Do not allocate.
-3. `next = headSequence + 1`; `committedMicros = now`.
-4. `PutItem` the envelope at `DS = next` with `ConditionExpression = attribute_not_exists(DS)`.
-5. **On success,** set `headSequence = next` and add `batchKey` to `recentBatchKeys`. **On `ConditionalCheckFailed`** (another writer took `next`, or the cache was stale) **or a timeout or network error** (unknown outcome): discard the event's cache entry and return to step 1, with bounded exponential backoff. The fresh lookback in step 1 also detects that this very put had in fact committed. When the bound is exhausted, see Failure semantics.
-6. The envelope is now committed. The stream on `DerbyDist` delivers it to the publisher, and the writer does not publish. An idempotent retry that finds an already committed batch writes nothing, and the publisher already received the original insert.
+1. **Load head state.** Use the cache if present. Otherwise (first write for the event after a cold start, or after a conflict) do one consistent `Query` of the newest envelope (`ScanIndexForward = false`, `Limit = 1`, `ConsistentRead`) and set `headSequence` from it. An event with no envelopes has `headSequence = 0`.
+2. `next = headSequence + 1`; `committedMicros = now`.
+3. `PutItem` the envelope at `DS = next` with `ConditionExpression = attribute_not_exists(DS)`.
+4. **On success,** set `headSequence = next`. **On `ConditionalCheckFailed`** (another writer took `next`, or the cache was stale) **or a timeout or network error** (unknown outcome): discard the event's cache entry and return to step 1, with bounded exponential backoff. When the bound is exhausted, see Failure semantics.
+5. The envelope is now committed. The stream on `DerbyDist` delivers it to the publisher, and the writer does not publish.
 
-**Lookback bound.** The idempotency check sees only the newest K envelopes. A batch retried after more than K other envelopes have committed would be written again as a duplicate envelope. That is tolerated, because the client checks each record's `at` against the stored entity, even when the retry has a new envelope sequence. K must also be at least the largest number of sub-envelopes a single group can split into, or a retried split cannot see its own earlier sub-envelopes. The cold-start query cost scales with K and envelope size (RCUs are charged on item size, not projection), so K is tuned small (see Known risks).
+**Duplicate envelopes.** A retry after an unknown-outcome put, a partial-batch failure or an uncatchable function failure can commit the same records again under a new sequence. That is tolerated and not prevented. Each record carries `at`, and the client skips a record whose `at` is older than the stored one, so replaying identical records changes nothing. The cost is a few extra envelopes, extra replay and publish traffic, and one case under Client changes (ties). Sequences stay unique and contiguous, because each duplicate is an ordinary new envelope.
 
 **Concurrency.** The writer has no concurrency cap. The stream mapping can run one batch per source-table shard at a time, and one event's records can live in several shards, so two invocations can allocate for the same event at once. That is safe. The conditional put at `headSequence + 1` lets exactly one win, and the loser discards its cache entry, re-queries and retries with bounded backoff. Each execution environment has its own head cache, so cold or stale caches cost conflicts, not correctness. Order within one source item is preserved, because all writes to an item share a shard and a shard's batches run one at a time. The conflict retry bound must be generous, since exhausting it is the accepted-loss path under Failure semantics. The `reserved_concurrent_executions = 1` on `dynamoMain` is removed, and the correctness of allocation no longer depends on it.
 
@@ -168,11 +166,11 @@ For each event group (or sub-envelope, see below):
 **Writer (`dynamoMain`).**
 
 - If the put fails, no sequence is consumed; retrying is safe.
-- **Storage errors are retried in the invocation, then logged, not propagated.** Retry the conditional put (and head reload) in-process with bounded exponential backoff, within the invocation timeout. Retries reuse the same `batchKey`, so an unknown-outcome put does not duplicate. When the bound is exhausted, catch the error, log it at error level, emit a CloudWatch metric, and continue with the next event group. Do not fail the invocation, so a persistent or deterministic failure cannot block a shard. Alarm on that metric: a missing permission (for example `dynamodb:Query` or `PutItem`) would otherwise drop every envelope silently.
+- **Storage errors are retried in the invocation, then logged, not propagated.** Retry the conditional put (and head reload) in-process with bounded exponential backoff, within the invocation timeout. An unknown-outcome put may leave a duplicate envelope, which is tolerated. When the bound is exhausted, catch the error, log it at error level, emit a CloudWatch metric, and continue with the next event group. Do not fail the invocation, so a persistent or deterministic failure cannot block a shard. Alarm on that metric: a missing permission (for example `dynamodb:Query` or `PutItem`) would otherwise drop every envelope silently.
 - **Accepted loss.** A write that exhausts its retries is lost from distribution. It consumes no sequence, so sequence gap detection cannot see it, and first load and replay omit that state. A later update to the same entity redistributes its newer state and heals the loss. A lost final update is repaired at archive time by the reconciliation barrier. This matches today's behavior, where `saveDistributionRecord` catches and logs.
-- Function-level failures that cannot be caught (timeout, out of memory, crash) still fail the invocation, and the stream retries the whole batch. `batchKey` makes that retry idempotent. Set an explicit Lambda timeout and size the retry bound within it.
+- Function-level failures that cannot be caught (timeout, out of memory, crash) still fail the invocation, and the stream retries the whole batch. Records already committed by the failed invocation are committed again as duplicate envelopes, which is tolerated. Set an explicit Lambda timeout and size the retry bound within it.
 - Malformed, `REMOVE`, and records missing an `orgId` remain non-blocking and are skipped before grouping.
-- Leave the writer's mapping at its default retry, bisection and partial-batch settings. Bisection or partial-batch responses change batch composition and therefore batch keys, so do not enable them. Alarm on `IteratorAge` and function errors, since the uncatchable failures above retry until the record leaves the stream's 24-hour retention.
+- Leave the writer's mapping at its default retry settings. Alarm on `IteratorAge` and function errors, since the uncatchable failures above retry until the record leaves the stream's 24-hour retention.
 
 **Publisher (`distPublisher`).**
 
@@ -188,7 +186,7 @@ For each event group (or sub-envelope, see below):
 Two limits apply, in different components: DynamoDB's 400 KB item limit for the writer, and IoT's 128 KB message limit for the publisher.
 
 - **Publisher (IoT 128 KB).** The publisher serializes the envelope image and publishes it inline when it fits under a configured safe threshold, leaving room for metadata and topic overhead. Otherwise it publishes a small fetch notice with `orgId`, `sequence` and `fetchRequired: true`. This decision is made downstream and does not affect sequence allocation, so the writer never splits an envelope for IoT. An envelope that carries an S3 overflow reference (below) is always published as a fetch notice.
-- **Writer (DynamoDB 400 KB).** A batch is at most 10 source records and rarely approaches the item limit. If the serialized envelope would exceed a safe threshold below 400 KB, split the records into ordered sub-envelopes before allocating, each committed as its own consecutive sequence through its own conditional put. Splitting must be deterministic for a given batch (same records, same threshold, same `subIndex` assignment) so the `batchKey` for `(sourceEventIds, subIndex)` identifies the same sub-envelope on retry, and K must be at least the largest number of sub-envelopes a group can split into. A retry reuses committed sub-envelopes found in the lookback, then allocates any remaining sequences. If a single record plus metadata cannot fit, store its payload under an immutable S3 key and commit an envelope carrying the reference. The replay and snapshot readers resolve that reference.
+- **Writer (DynamoDB 400 KB).** A batch is at most 10 source records and rarely approaches the item limit. If the serialized envelope would exceed a safe threshold below 400 KB, split the records into ordered sub-envelopes before allocating, each committed as its own consecutive sequence through its own conditional put. Splitting must be deterministic for a given batch (same records, same threshold) so a retry splits the same way. A retry after a partial commit re-commits the whole group as new envelopes, which is tolerated. If a single record plus metadata cannot fit, store its payload under an immutable S3 key and commit an envelope carrying the reference. The replay and snapshot readers resolve that reference.
 
 Both paths are rare. Whether any record needs them is unmeasured (Known risks).
 
@@ -292,20 +290,20 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
 
 - `backend/modules/lambdaDynamo/src/dynamoMain.js` (the writer)
   - set the envelope's `TTL` to the maximum record `TTL`, omitting it and logging when none is present;
-  - replace per-record propagation with validation, grouping, deterministic splitting at the DynamoDB limit, cached head state, idempotency check and conditional-put allocation;
+  - replace per-record propagation with validation, grouping, deterministic splitting at the DynamoDB limit, cached head state, conditional-put allocation;
   - retain source order within each event;
   - retry storage writes in-process with bounded backoff, then catch, log and emit a metric without failing the invocation;
   - remove all IoT publishing from this function.
 - `backend/modules/lambdaDynamo/src/dynamoMain.test.js`
   - multiple records for one event;
-  - multiple events in one stream batch, including partial failure (event A commits, event B fails, retry does not duplicate A);
+  - multiple events in one stream batch, including partial failure (event A commits, event B fails, the retry's duplicate of A is harmless);
   - contiguous allocation and conditional-conflict retry, including two concurrent writers racing for one event;
   - a failed put consumes no number;
   - a stale cache fails the condition and recovers by re-querying, with no gap or overwrite;
   - cold start queries the head once, and later writes use the cache;
-  - unknown-outcome put (committed but reported as an error) does not duplicate within the lookback;
+  - unknown-outcome put (committed but reported as an error) may leave a duplicate envelope with a new sequence, and the sequences stay contiguous;
   - storage retries exhaust: the error is logged, the metric is emitted, the next event group is still processed, and the invocation succeeds;
-  - splitting at the DynamoDB limit, deterministic `subIndex`, resume after partial sub-envelope commit, K at least the max split count, and S3 overflow reference;
+  - splitting at the DynamoDB limit, deterministic splitting, retry after partial sub-envelope commit, and S3 overflow reference;
   - malformed, `REMOVE`, and records missing an `orgId` remain non-blocking.
 - New `backend/modules/lambdaDynamo/src/distPublisher.js` and test (the publisher)
   - group a stream batch by event, sort by sequence, publish each envelope inline or as a fetch notice by size (always a notice for an S3 overflow reference);
@@ -363,7 +361,7 @@ None. Measurement items are recorded under Known risks.
 Accepted as an ongoing risk for now and not addressed by this proposal: none of the following has been measured on real traffic.
 
 - **Batch size.** The 10-record cap and 2-second window mean live batches may often hold only one or two records, so goal 1 (fewer writes and publishes) may deliver little. Goal 2 does not depend on it.
-- **Lookback K and cache sizing.** K trades duplicate-envelope risk against cold-query read cost, which scales with envelope size. Choose K, the head-cache size and the safe split threshold from the first production numbers.
+- **Cache sizing and split threshold.** Choose the head-cache size and the safe split threshold from the first production numbers.
 - **Event size.** Total stored size of a long event's envelopes `1..H` against the 6 MB synchronous Lambda response limit, the read cost per CloudFront miss, the `getRaceHistory` cache duration, and whether CCF can read `1..H` within its one-hour margin. The fallback if an event exceeds the limit is loading history as sequence ranges through the replay route.
 - **Unconsolidated legacy events.** With CCA disabled, a frozen legacy event keeps whatever consolidation state it had at cutover. A large unconsolidated tail loads slower and could approach the 6 MB response limit. The pre-cutover read of each non-archived event reduces this, and the paginated reader prevents silent truncation.
 - **Record size.** Whether any single record needs the fetch-notice and S3-overflow path.
@@ -386,9 +384,9 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 ## Acceptance criteria
 
 - For each event, committed v2 envelope sequences begin at 1 and contain no gaps.
-- A failed conditional put consumes no sequence number, a stale head cache never produces a gap or an overwrite, and an unknown-outcome put does not produce a duplicate envelope within the lookback.
-- One Lambda invocation may safely produce envelopes for multiple events; a retry after partial failure creates no duplicates. Concurrent writer invocations for the same event still produce contiguous sequences with no duplicate or missing number.
-- An envelope over the MQTT threshold is published as a fetch notice and is recoverable by replay. An envelope over the DynamoDB threshold splits into consecutively numbered envelopes, and a retried invocation does not re-allocate sequences for sub-envelopes already committed within the lookback.
+- A failed conditional put consumes no sequence number, a stale head cache never produces a gap or an overwrite, and an unknown-outcome put may produce a duplicate envelope that the client ignores.
+- One Lambda invocation may safely produce envelopes for multiple events; a retry after partial failure may re-commit records as duplicate envelopes, which are harmless. Concurrent writer invocations for the same event still produce contiguous sequences with no duplicate or missing number.
+- An envelope over the MQTT threshold is published as a fetch notice and is recoverable by replay. An envelope over the DynamoDB threshold splits into consecutively numbered envelopes, and a retried invocation may commit them again as duplicate envelopes, which are harmless.
 - A storage write is retried in-process, then logged and alerted without failing the writer invocation. A publish failure fails only the publisher invocation, is retried a bounded number of times by the stream, then logged and alerted; the writer is unaffected, a duplicate publish is ignored by the client, and a client recovers a lost message by replay.
 - The retained head never moves backward: an older envelope processed after a newer commit does not carry the retain flag, a cold publisher does not regress it, and a client recovers any skipped sequence by replay.
 - An oversized final update is recoverable from its retained fetch notice on live delivery and reconnect without a subsequent publish.
