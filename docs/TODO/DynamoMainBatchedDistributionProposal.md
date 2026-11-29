@@ -1,6 +1,6 @@
 # Proposal: batched `dynamoMain` distribution with contiguous sequences
 
-Date: 2026-09-08. Revised 2026-11-26 after audit and review (sequence-range reads, tolerated duplicate envelopes, a committing writer and a stream-fed publisher, storage and publish failure policy, replay API, frozen legacy events, retained head messages and IoT limits, single conditional-put allocation, no CCA checkpointing, envelope TTL, reconciliation barrier, minimum client version).
+Date: 2026-09-08. Revised 2026-11-26 after audit and review (sequence-range reads, tolerated duplicate envelopes, a committing writer and a stream-fed publisher, storage and publish failure policy, replay API, immutable cached pages, legacy events archived and retired at cutover, a required retained head message and IoT limits, single conditional-put allocation, no CCA checkpointing, envelope TTL, reconciliation barrier, minimum client version).
 
 ## Objective
 
@@ -13,7 +13,7 @@ Two goals, kept separate:
 
 “Contiguous” means that committed v2 envelopes for one event are numbered `1, 2, 3, ...` without gaps. It does not imply ordering between events, and it cannot be applied retroactively to the existing epoch-microsecond `DS` records.
 
-Assumption: events that exist when this change is installed are frozen. They need no live distribution and no coexistence with v2; they only need to remain loadable in full from the legacy partition. Events created afterwards are v2 only.
+Assumption: legacy distribution is retired at cutover. Events that exist when this change is installed are archived first and load from `archive.json` afterwards. The legacy partition is not read or written after cutover, and events created afterwards are v2 only. There is no coexistence with v2 and no legacy reader.
 
 This proposal also closes the first-load gap described below, using retained head messages and sequence replay. It does not make a freshly written record appear instantly; the pipeline latency (a few seconds) remains.
 
@@ -52,8 +52,8 @@ A record written a few seconds before a client opens the event can be missing fr
 
 **Relationship to this proposal.** A record that is committed but not yet distributed is not lost: once the publisher runs it is published, and a client that is subscribed by then receives it live. It is lost only if it is published _before_ the client's subscription is live and the snapshot, read earlier, did not include it. The first-load gap is therefore closed by making sure every committed envelope reaches the client by one of three routes, with no timer and no source-of-truth watermark:
 
-1. **Subscribe first.** The client subscribes and confirms, buffering live messages, _before_ taking the snapshot; it then applies the snapshot and the buffer, ignoring duplicates by sequence (for a legacy event, which carries no sequence, duplicates are harmless because entity application is idempotent). Verify what `HotLoad` does today. If it already does this, the dropped live message is the bug to find.
-2. **Retained head message.** The publisher publishes every committed envelope and retains the highest committed sequence for the event, so a new subscriber immediately receives the latest envelope for the event (see Retained head message below).
+1. **Subscribe first.** The client subscribes and confirms, buffering live messages, _before_ loading history; it then applies the history and the buffer, ignoring duplicates by sequence. Verify what `HotLoad` does today. If it already does this, the dropped live message is the bug to find.
+2. **Retained head message.** The publisher publishes every committed envelope and retains the highest committed sequence for the event, so a new subscriber immediately receives the latest envelope for the event and learns the head sequence `H` from it (see Retained head message below). The HTTP responses carry no seed; the retained head is the client's source for `H`.
 3. **Sequence replay.** If the retained or live envelope is more than one ahead of the client's `lastSequence`, the client fetches the missing envelopes through the replay API.
 
 A record written moments before a client opens is eventual, not instant: it appears once the pipeline has distributed it (a few seconds). The acceptance criterion is bounded eventual presence (see Acceptance criteria).
@@ -106,16 +106,17 @@ Expired items can remain readable until DynamoDB deletes them. Nothing reads an 
 
 ### First load, CloudFront caching and CCF final archives
 
-CCA consolidation is disabled for every event, legacy and v2. There is no checkpoint, no new `PK: "CCA"` pointer, no S3 checkpoint object, no pruning or deletion of consolidated items and no one-CCA-per-window lock, and `getRaceHistory` never requests a CCA. This removes the checkpoint pointer, the pruning-versus-allocator race and the restart-after-pruning reader rule, and the envelopes of an event form one contiguous, never-pruned range `1..H`.
+CCA consolidation is disabled. There is no checkpoint, no new `PK: "CCA"` pointer, no S3 checkpoint object, no pruning or deletion of consolidated items and no one-CCA-per-window lock, and `getRaceHistory` never requests a CCA. This removes the checkpoint pointer, the pruning-versus-allocator race and the restart-after-pruning reader rule, and the envelopes of an event form one contiguous, never-pruned range `1..H`.
 
-First load reads that whole range, and CloudFront absorbs the fan-out. `getRaceHistory` already sits behind CloudFront with a short cache (currently `max-age` 7 seconds). A cached response is safe to serve stale because it carries its own seed `H`: the client subscribes first, seeds `lastSequence = H`, and the retained head plus replay supply anything newer. A longer cache therefore costs only a longer replay, never lost data, and the cache duration becomes a tuning knob (see Known risks).
+First load reads the range as **immutable, sequence-aligned pages**, so CloudFront does the work.
 
-This trades the CCA bound on first-load size for simplicity. Two limits apply and neither is measured yet (see Known risks):
+- **Pages.** A page is `N` consecutive envelopes: `1..N`, `N+1..2N` and so on. Envelopes are never changed or pruned and sequences are committed contiguously, so a page whose last sequence is committed never changes. The `getDist` route (see Page and replay route) serves a page with a long `Cache-Control` (`public, max-age=<long>, immutable`).
+- **When a response is immutable.** A response is immutable when it ends because it reached the requested `toSequence`, or because it hit the one-page (1 MB) size limit and carries a continuation token. A response that ends because no more envelopes exist yet (the tail page) is not immutable and gets a short `max-age` of a few seconds, tuned later. A stale tail page costs only a longer replay, because the retained head and replay supply anything newer. A request that is not page-aligned, or has no `toSequence`, is `no-store`. This needs no head read: the response itself shows which case applies.
+- **Alignment.** A request is page-aligned when `fromSequence - 1` is a multiple of `N` and `toSequence = fromSequence + N - 1`. The server and the client each hold `N` as a constant. A mismatch only loses cacheability, never correctness.
+- **Cache behavior.** The route gets a dedicated CloudFront behavior that forwards no `Authorization` header (the route is anonymous, and a forwarded bearer would give every signed-in user a separate cache entry), whitelists only the query parameters the route uses, and honors the origin's `Cache-Control`. CloudFront collapses concurrent identical requests per edge location, so each completed page is read from DynamoDB about once per edge location per cache lifetime, however many clients load the event. Origin Shield is an option if first-load bursts still reach the origin.
+- **Response size.** Each response carries at most one DynamoDB `Query` page (1 MB), so the 6 MB synchronous Lambda response limit no longer applies. A page larger than 1 MB is returned as several responses linked by a continuation token. The read cost of a long event is bounded by its number of completed pages, not by the number of viewers.
 
-- **Response size.** The v2 reader returns every envelope through `H` in one response, and a synchronous Lambda response is capped at 6 MB (CloudFront compresses after that point). If a long event can exceed it, the client loads the history as sequence ranges through the replay route. Ranges below `H` are immutable, so those responses can be cached for a long time.
-- **Read cost.** Each CloudFront miss queries the whole range (1 MB per page, RCUs charged on item size). Caching bounds this to one miss per cache window per edge location.
-
-**CCF final archive.** CCF stays, as a one-time final export and not a checkpoint. After event writes stop, run the reconciliation barrier below, capture the final head `H`, read envelopes `1..H`, and write a complete `archive.json` in the shape expected by the archived-event loader. The records must keep their `at` so archive reconstruction can apply the same stale-update rule. Keep the legacy archive reader for frozen events.
+**CCF final archive.** CCF stays, as a one-time final export and not a checkpoint. After event writes stop, run the reconciliation barrier below, capture the final head `H`, read envelopes `1..H`, and write a complete `archive.json` in the shape expected by the archived-event loader. The records must keep their `at` so archive reconstruction can apply the same stale-update rule. The legacy CCF branch exists only for the one-time pre-cutover archiving (see Retiring legacy events) and is removed afterwards.
 
 **Reconciliation barrier.** The stream gives no ordering across shards. Today `processExpiringEventConfig` (`ArchiveUtils.js`) marks the event `archived`, sleeps a fixed 3 seconds waiting for that update to reach `DerbyDist`, then sends the CCF request. The sleep is only a fixed wait, and the reconciliation below replaces it. Writes stop at `TTL - 3600` (the API's frozen threshold, `checkIfFrozenOrArchived`), so by the time CCF runs the source table is stable and can be compared with the distribution:
 
@@ -128,18 +129,22 @@ Reconciliation also surfaces storage writes that were dropped under the failure 
 
 ### Reads by sequence
 
-v2 has no time-window read. The frontend never sends `loMicros` or `hiMicros` (`HotLoad.svelte` calls `getRaceHistory?orgId=...&orgIz=...`), so the server's default of "everything up to now" is the only mode in use for events. For a v2 event:
+v2 has no time-window read. The frontend never sends `loMicros` or `hiMicros` (`HotLoad.svelte` calls `getRaceHistory?orgId=...&orgIz=...`). One route, `getDist`, serves both uses for a v2 event:
 
-- **First load:** `getRaceHistory` returns all envelopes `1..H` in sequence order with the seed `H`. It is served through CloudFront.
-- **Gap fill:** the replay API reads an explicit sequence range, so a client that knows which sequences are missing requests exactly those (see Replay API).
+- **First load:** aligned pages, learned from the retained head (see First load and `lastSequence`).
+- **Gap fill:** the replay API reads an explicit sequence range, so a client that knows which sequences are missing requests exactly those.
 
-Both are `DS BETWEEN :lo AND :hi` on the v2 partition with `ConsistentRead = true`, a direct key condition. No timestamp lookup, binary search or index is needed. No caller sends a time window for an event: the repo's only users are two manual probe scripts (`backend/test/recent.sh`, `backend/test/cfDriver.sh`), and nothing outside the repo uses it. The legacy path keeps accepting `loMicros`/`hiMicros` unchanged for frozen events; update those two scripts to stop passing `hiMicros` for v2 events.
+Both are `DS BETWEEN :lo AND :hi` on the v2 partition with `ConsistentRead = true`, a direct key condition. No timestamp lookup, binary search or index is needed. No caller sends a time window for an event: the repo's only users are two manual probe scripts (`backend/test/recent.sh`, `backend/test/cfDriver.sh`), and nothing outside the repo uses it. Move those two scripts to `getDist` or remove them. `getRaceHistory` remains only as a compatibility route (see Cutover and stale clients).
 
-### Frozen legacy events
+### Retiring legacy events
 
-An event is entirely legacy or entirely v2; the two never mix. Events that exist when this change is installed are frozen: they receive no further writes, no live distribution, and are only ever loaded in full from the legacy `DP = <orgId>` partition by the existing query, unchanged. Events created afterwards use v2 only, from their first write. There is therefore no dual-partition read, no merge-ordering rule, and no per-event live switch.
+Legacy distribution is retired at cutover. There is no frozen-legacy read path, no legacy-or-v2 decision and no format field.
 
-Installing the new `dynamoMain` is the cutover, so no per-event format field is recorded. The reader chooses the path from the data: an event is legacy if its legacy `DP = <orgId>` partition has any record (a `Limit 1` query), otherwise v2. It runs exactly one of the two paths. A v2 event never writes the legacy partition, and an event with no records at all returns the same empty result on either path. The legacy check must come first, so a stray v2 envelope on a legacy event cannot hide its legacy data. The legacy path is retained read-only for as long as frozen events must remain loadable. Because CCA is disabled, the legacy reader no longer relies on consolidation to stay small: it follows `LastEvaluatedKey` to read the whole partition (today it makes one `Query` call and silently drops anything past 1 MB, which consolidation was keeping from mattering). Existing `PK: "CCA"` pointer items remain in the partition and the client's `loadCcaHistory` continues to read them; nothing creates new ones.
+1. With no event live, request CCF for every non-archived event, as the existing flow does near the TTL (CCA first so the read is consolidated, then CCF, which writes `archive.json`). Run the same comparison used by the reconciliation barrier (source items against the archive) so a truncated legacy read, which silently drops anything past 1 MB, cannot yield an incomplete archive. Confirm each `archive.json` loads through `loadArchivedData`.
+2. Deploy the cutover. From then on nothing reads or writes the legacy `DP = <orgId>` partition, and its items expire with their TTLs. An archived event loads from `archive.json` by the path every client already has.
+3. Events created after the cutover are v2 only, from their first write.
+
+Two things to verify before relying on this. Requesting CCF early on a finished, non-archived event must be safe: `ArchiveUtils.js` triggers it within the hour before the TTL today, and marking an event archived extends its config `TTL` by five years and blocks writes through `frozenOrArchived`, which is acceptable only because no event is live. And the step must not proceed while any event lacks a verified archive, because after the cutover that event cannot be loaded.
 
 ## Contiguous sequence allocation
 
@@ -176,7 +181,7 @@ For each event group (or sub-envelope, see below):
 
 - Publishing is at-least-once from the commit stream. A publish error (an IoT error or a throttled retain) fails the publisher invocation and the stream retries it. A duplicate publish is harmless, because a client ignores a sequence it has already applied.
 - The publisher's mapping uses bounded retries (a few attempts), bisects a failing batch so one bad envelope does not block the others (safe, because publishing is idempotent and does not depend on batch composition), a short maximum record age, and an on-failure destination for visibility. A stuck publish must never block the shard indefinitely: live delivery is best-effort, because replay recovers what it misses.
-- When the retries are exhausted the live message is lost. A client recovers it from the gap at the next sequence, the retained head, replay, or a snapshot refresh. Automatic delivery of a missed final update after an IoT outage longer than the retry window is outside this guarantee.
+- When the retries are exhausted the live message is lost. A client recovers it from the gap at the next sequence, the retained head, replay, or a page reload. Automatic delivery of a missed final update after an IoT outage longer than the retry window is outside this guarantee.
 - Alarm on publisher errors, `IteratorAge` and the exhausted-retry count.
 
 **Client.** HotLoad compares each record's `at` (`lastUpdate`) to the stored entity to suppress stale updates and duplicate records.
@@ -186,7 +191,7 @@ For each event group (or sub-envelope, see below):
 Two limits apply, in different components: DynamoDB's 400 KB item limit for the writer, and IoT's 128 KB message limit for the publisher.
 
 - **Publisher (IoT 128 KB).** The publisher serializes the envelope image and publishes it inline when it fits under a configured safe threshold, leaving room for metadata and topic overhead. Otherwise it publishes a small fetch notice with `orgId`, `sequence` and `fetchRequired: true`. This decision is made downstream and does not affect sequence allocation, so the writer never splits an envelope for IoT. An envelope that carries an S3 overflow reference (below) is always published as a fetch notice.
-- **Writer (DynamoDB 400 KB).** A batch is at most 10 source records and rarely approaches the item limit. If the serialized envelope would exceed a safe threshold below 400 KB, split the records into ordered sub-envelopes before allocating, each committed as its own consecutive sequence through its own conditional put. Splitting must be deterministic for a given batch (same records, same threshold) so a retry splits the same way. A retry after a partial commit re-commits the whole group as new envelopes, which is tolerated. If a single record plus metadata cannot fit, store its payload under an immutable S3 key and commit an envelope carrying the reference. The replay and snapshot readers resolve that reference.
+- **Writer (DynamoDB 400 KB).** A batch is at most 10 source records and rarely approaches the item limit. If the serialized envelope would exceed a safe threshold below 400 KB, split the records into ordered sub-envelopes before allocating, each committed as its own consecutive sequence through its own conditional put. Splitting must be deterministic for a given batch (same records, same threshold) so a retry splits the same way. A retry after a partial commit re-commits the whole group as new envelopes, which is tolerated. If a single record plus metadata cannot fit, store its payload under an immutable S3 key and commit an envelope carrying the reference. The `getDist` route resolves that reference.
 
 Both paths are rare. Whether any record needs them is unmeasured (Known risks).
 
@@ -202,7 +207,7 @@ The new message path should:
 4. when `sequence > lastSequence + 1`, fetch the missing envelopes with the replay API (below), apply them in order, then apply the live envelope;
 5. for a fetch notice, replay from `lastSequence + 1` through the advertised sequence inclusive, even when the notice is the next expected sequence;
 6. ignore an empty (zero-byte) message, which is how a retained message is cleared at event end; and
-7. load frozen legacy events from their snapshot only. Legacy single-record live payloads need no support because frozen events receive no live messages.
+7. keep the existing legacy load path until the cutover is complete, because the frontend ships first and must load both formats. Remove it in Delivery step 6.
 
 ### Source entity revisions
 
@@ -218,26 +223,31 @@ The guard is implemented against Dexie, using `at` on each record. Today `applyE
 
 Advance `lastSequence` only after successfully processing the envelope, including when all its records were skipped. A fetch notice advances the cursor only after replay has processed the advertised sequence.
 
-### Seeding `lastSequence`
+### First load and `lastSequence`
 
-The HTTP snapshot returns, per event, a `sequence` seed `H` in a `{ "PK": "DistV2", "sequence": H }` item at the end of the response array. Clients without v2 support skip it like any unknown entity (as they do the existing `PK: "CCA"` pointer). The client subscribes first, buffering live messages (including the retained head), then loads the snapshot and sets `lastSequence = H`. Buffered messages go through the same live message path after seeding, including fetch notices. Without the seed, the first live envelope after a snapshot would always satisfy `sequence > lastSequence + 1`.
+The client subscribes first, buffering live messages, and then learns the head from the retained head message, which every subscribe delivers. There is no seed in the HTTP response.
 
-The seed is computed so it cannot disagree with the data returned: the reader first does a consistent `Query` for the newest envelope (`H` is its `DS`, or 0), then queries envelopes `1..H`. Envelopes committed after that read are eligible for live delivery, retained delivery, or replay. With pagination, `H` is read once on the first page and carried on subsequent pages. The reader does not use the writer's in-memory cache. `getRaceHistory` is cached by CloudFront, but `H` and its data come from the same response, so they stay consistent; a stale `H` only means the client replays more envelopes.
+1. Subscribe and wait for the SUBACK, then for the retained head for a short grace period (tuned later). The retained message carries the head sequence `H`, as an inline envelope or a fetch notice.
+2. Request pages `1..H` in parallel (`ceil(H / N)` aligned requests, following continuation tokens), and feed the results to the ordered apply queue.
+3. If no retained head arrives within the grace period (a brand-new event, a publisher outage or a cleared message), fetch page 1 and continue with the following pages until one comes back short or empty. That is the tail. This reaches the same data with more round trips, and a retained head that arrives meanwhile is simply ordered by sequence.
+4. Set `lastSequence` to the highest sequence actually applied, not to `H`. The retained head is never ahead of the committed data, because it is published after commit, and the pages read afterwards can only contain more. A stale retained head means the client loads fewer pages, and the first live envelope or the next reconnect closes the difference by replay.
+5. Apply buffered messages through the same queue, including fetch notices.
 
-### Replay API
+The grace period only chooses between the retained path and the fallback. Correctness does not depend on it, because both paths return the same data. The client does not need a timer to be correct; this is not the timed second reconcile rejected under the first-load gap.
 
-A new route, for example `GET /getDist?orgId=...&fromSequence=LO&toSequence=HI`:
+### Page and replay route (`getDist`)
 
-- returns the v2 envelopes with `LO <= sequence <= HI` in order, with consistent reads. `toSequence` is optional and defaults to the current head;
-- is what a client calls with exactly the sequences it knows are missing: for an inline envelope ahead of the next expected sequence, request `lastSequence + 1` through `sequence - 1`. For a fetch notice, request through `sequence` inclusive;
-- is paginated at the DynamoDB 1 MB query limit and returns a continuation token;
+A new route, `GET /getDist?orgId=...&orgIz=...&fromSequence=LO&toSequence=HI[&token=...]`, with the same anonymous permission as `getRaceHistory`:
+
+- returns the v2 envelopes with `LO <= sequence <= HI` in order, with consistent reads, at most one DynamoDB `Query` page (1 MB) per response, and a `nextToken` when more remain. `toSequence` is optional and defaults to the current head;
+- is what a client calls for a page and for gap fill. For an inline envelope ahead of the next expected sequence, request `lastSequence + 1` through `sequence - 1`. For a fetch notice, request through `sequence` inclusive;
+- sets `Cache-Control` per response by the rules under First load, CloudFront caching and CCF final archives: immutable for a complete or size-limited aligned page, a few seconds for the tail, and `no-store` for an unaligned or open-ended range;
 - returns only sequences that exist; a requested number above the head is simply absent;
-- is served with `Cache-Control: no-store` or otherwise bypasses the 7-second CloudFront cache that `getRaceHistory` uses, since a cached gap-fill defeats the purpose;
-- falls back to instructing the client to reload the snapshot when `fromSequence` is older than retention or the range exceeds a configured size.
+- when `fromSequence` is older than retention, reports that the event is archived (`no-store`), and the client loads `archive.json`.
 
-Snapshot loading flattens the event's records (legacy records, or v2 envelopes in sequence order) into the existing entity-application path. The HTTP snapshot is the starting point for a first load. On an MQTT reconnect the client does not reload the snapshot: resubscribing delivers the retained head, and the client handles it as above, replaying any missing envelopes. It reloads the snapshot only when the replay API says the gap is too large or too old.
+On an MQTT reconnect the client does not reload history: resubscribing delivers the retained head, and the client handles it as described under Retained head message, replaying any missing envelopes. It falls back to a full page load only when the replay API reports an archived event or the gap is larger than a configured size.
 
-**Ordered apply.** The client applies buffered messages, the retained head, replay results and live envelopes through one ordered queue keyed by sequence, so a replay response can never interleave with a live envelope or be applied after a newer one.
+**Ordered apply.** The client applies pages, buffered messages, the retained head, replay results and live envelopes through one ordered queue keyed by sequence, so a replay response can never interleave with a live envelope or be applied after a newer one.
 
 ### Retained head message
 
@@ -248,7 +258,7 @@ The publisher publishes every committed envelope as a stream record arrives, and
 - Inline envelope with `sequence == lastSequence + 1`: apply.
 - `sequence > lastSequence + 1`: fetch the missing envelopes through the replay API, then apply.
 
-This covers an envelope published before the subscription was live, and replaces a separate head-read endpoint. It does not need a timer. It does not apply to frozen legacy events, which have no live feed.
+This is the client's only source for `H`, covers an envelope published before the subscription was live, and replaces a separate head-read endpoint and any seed in the HTTP response. The design depends on it, but not for correctness: a client that receives no retained head falls back to probing pages from 1 (see First load and `lastSequence`).
 
 **Publisher processing.** For each invocation:
 
@@ -267,20 +277,21 @@ Caveats and requirements:
 - **Lifecycle and quotas:** there is one retained message per event topic, replaced on each retained publish. AWS keeps a retained message for up to three years after it was last updated or accessed, and the default account limit is 500,000 retained messages (100,000 in some regions; adjustable). At the limit, retained publishes with a payload are throttled. Check the account's actual limit and region against the number of event topics created per year. AWS documents no separate storage charge for retained messages in the pages reviewed; publishes are billed as ordinary messages, and the pricing page should be confirmed before rollout.
 - **Cleanup at event end:** after CCF has written `archive.json`, publish a zero-byte payload with the retain flag set to `derby/{orgId}/dist`. That deletes the retained message, and subscribers receive the empty message too, so the client's message handler must ignore an empty payload instead of trying to parse it. The caller, `ccaMain.js`, needs `iot:Publish` and `iot:RetainPublish` and the IoT data endpoint setting, which it does not have today. This cleanup publish is separate from `distPublisher`, and it runs only after the event has ended, so it cannot conflict with the publisher's retained messages. A failed cleanup is logged and leaves one stale retained message, which the three-year expiry removes. Test that an empty payload without the retain flag does not delete the message, as the documentation implies, before relying on it.
 - **Size:** the 128 KB message limit applies to retained messages.
+- **Delivery limit:** a retained message is delivered only when a client subscribes. A live message lost on a connection that stays up (QoS 0) is not repaired by it. The client finds the loss at the next envelope's sequence gap or at its next reconnect. A lost final update on a quiet event stays unrepaired until then.
 
 ### Cutover and stale clients
 
-Deploy the compatible frontend first (Delivery steps 1-2). The cutover is then a single backend deployment after which newly created events are v2. Because an event is exclusively one format, v2 envelopes use the existing `derby/{orgId}/dist` topic; no new topic is needed.
+Deploy the compatible frontend first (Delivery steps 1-2); it loads both formats until the cutover is complete. The cutover is then a single backend deployment after which newly created events are v2. v2 envelopes use the existing `derby/{orgId}/dist` topic; no new topic is needed.
 
-Cutover happens when no event is live, because every existing event becomes frozen at that moment and receives no further writes or live distribution. CCA is disabled in the same deployment, so consolidation state at cutover is final: before cutover, read each non-archived legacy event once so its pending CCA runs (it is rate-limited to one per 20 minutes), and confirm the CCA/CCF queue has drained. The e2e flows on `test.rr1.us` create events through the API, so they exercise legacy behavior before cutover and v2 after it; run them against the post-cutover deployment.
+Cutover happens when no event is live. Before the deployment, archive every non-archived event (see Retiring legacy events). CCA is disabled in the same deployment. The e2e flows on `test.rr1.us` create events through the API, so they exercise legacy behavior before cutover and v2 after it; run them against the post-cutover deployment.
 
-A stale cached client that opens a v2 event cannot parse envelopes. Legacy events are unaffected, since they are frozen and loaded from the snapshot.
+A stale cached client that opens a v2 event cannot parse envelopes. Its `getRaceHistory` call, now a compatibility route that returns an empty result, still carries the `x-client-minimum` header, so the client reloads. An archived pre-cutover event loads from `archive.json` through the path every client already has.
 
-**Minimum client version.** Use the mechanism that already exists; add nothing to the snapshot or the envelopes.
+**Minimum client version.** Use the mechanism that already exists; add nothing to the HTTP responses or the envelopes.
 
-- **Header.** Every API response built by `buildResponse` (`response.js`) carries `x-client-minimum`, taken from the `clientMinimumVersion` constant in `derbyMain.js` (currently `"1.1.24"`). `getRaceHistory` and the new replay route use the same helper, so they carry it too, including cached copies.
+- **Header.** Every API response built by `buildResponse` (`response.js`) carries `x-client-minimum`, taken from the `clientMinimumVersion` constant in `derbyMain.js` (currently `"1.1.24"`). `getRaceHistory` and the new `getDist` route use the same helper, so they carry it too. A cached page keeps the value it was cached with, so a stale tab picks up the raised minimum from an uncached or short-lived response (the tail page, replay, any other call), not from an old immutable page.
 - **Client.** The axios response interceptor in `stores.js` already compares `buildVersion()` with the header using `semver.lt` on every 200 response (semver ignores the `+rc03` build metadata) and calls `location.reload()` when the client is older.
-- **Change.** The cutover backend deployment raises `clientMinimumVersion` to the first frontend version that contains v2 support. A tab still running the pre-v2 bundle reloads itself on its next API call, which opening a v2 event always makes (`getRaceHistory`). This covers the stale-client exposure, including tabs left open across the cutover, as long as the stale bundle already contains the interceptor.
+- **Change.** The cutover backend deployment raises `clientMinimumVersion` to the first frontend version that contains v2 support. A tab still running the pre-v2 bundle reloads itself on its next API call, which opening a v2 event always makes (`getRaceHistory`, now a compatibility route). This covers the stale-client exposure, including tabs left open across the cutover, as long as the stale bundle already contains the interceptor.
 - **Hazard.** The interceptor reloads unconditionally. If `clientMinimumVersion` exceeds the version actually served (for example the frontend deployment is not finished, or CloudFront still serves the old `index.html`), every client reloads in a loop. Deploy and verify the frontend first (Delivery steps 1-2), confirm the served version, and only then deploy the backend with the raised minimum. Never set it above the frontend version deployed to that environment.
 - **Residual.** A client older than the interceptor itself does not check the header. That is not established here and is accepted. The reload happens mid-session, which is acceptable at cutover because no event is live.
 
@@ -305,51 +316,65 @@ A stale cached client that opens a v2 event cannot parse envelopes. Legacy event
   - storage retries exhaust: the error is logged, the metric is emitted, the next event group is still processed, and the invocation succeeds;
   - splitting at the DynamoDB limit, deterministic splitting, retry after partial sub-envelope commit, and S3 overflow reference;
   - malformed, `REMOVE`, and records missing an `orgId` remain non-blocking.
-- New `backend/modules/lambdaDynamo/src/distPublisher.js` and test (the publisher)
+- New module `backend/modules/lambdaDistPublisher/` (the publisher), a sibling of `lambdaDynamo` with its own `main.tf` and `src/`, holding `distPublisher.ts` and `distPublisher.test.ts`. This is the first TypeScript in the repository, so it brings build requirements (see the build bullet below). Type the envelope, the fetch notice and the stream record shapes in the file; `dynamoMain.js` stays JavaScript and is not converted by this change.
   - group a stream batch by event, sort by sequence, publish each envelope inline or as a fetch notice by size (always a notice for an S3 overflow reference);
   - retain only the highest sequence per event per invocation, only when it equals the head read with a consistent `Query`, with retained publishes spaced one second apart per topic;
   - fail the invocation on a publish error so the stream retries;
   - tests: out-of-order stream batch (an older envelope after a newer commit skips the retain flag), cold start, duplicate delivery, throttled retained publish, oversized envelope becomes a fetch notice, spacing, and error handling.
-- `backend/modules/lambdaDynamo/main.tf`
+- Build and packaging for the TypeScript publisher (`backend/modules/lambdaDistPublisher/src`)
+  - give the module its own `package.json`, `package-lock.json` and `Makefile`, mirroring `lambdaDynamo/src`, so it has its own zip and dependencies (`@aws-sdk/client-dynamodb`, `@aws-sdk/client-iot-data-plane`, `@aws-sdk/util-dynamodb`, `loglevel` as needed, pinned to the same versions);
+  - add `typescript` and `@types/node` as `devDependencies` with a `tsconfig.json` (target Node 22, `outDir` `dist`, `strict`); the AWS SDK clients already ship types;
+  - Lambda resolves only `.js`, `.mjs` and `.cjs` handlers, so compile before packaging: add a `build` script (`tsc`) and make the Makefile's `package.zip` depend on it. `buildNodeLambdaZip.sh` packs through `npm pack`, so add `dist` to `files` in `package.json` or the compiled handler is silently left out of the zip. Keep `dist` out of git (`.gitignore`);
+  - the module's Terraform `null_resource` runs `npm install` only, as in `lambdaDynamo`. `source_code_hash = filebase64sha256(local.zipFile)` needs the zip to exist, so the build must run before `terraform plan` (through `make package.zip`), as it does for the other Lambdas;
+  - tests: `npm test` currently runs `node --test` on `.js` files. Compile first and run the compiled tests, or use Node's built-in type stripping if every environment's Node 22 minor supports it (CI pins only `22`, so confirm before relying on it);
+  - `prettier.sh` selects `*.js`, `*.mjs` and `*.svelte` from `git ls-files`. Add `*.ts` so the new files are formatted and checked, and format the files it adds;
+  - `.github/workflows/format.yml` runs no `lambdaDynamo` or publisher tests today. Decide whether the publisher's compile and tests join it; at minimum the type check (`tsc --noEmit`) should run somewhere before deploy.
+- `backend/modules/lambdaDynamo/main.tf` (writer)
   - writer: remove `reserved_concurrent_executions`, remove its IoT permissions, set an explicit `timeout` (the default of 3 seconds is too short for retries), and grant `dynamodb:PutItem`, `dynamodb:Query` and `dynamodb:GetItem` on the table (no transaction permissions are needed; strong consistency is a request parameter);
-  - publisher: add the `distPublisher` function with `reserved_concurrent_executions = 1`, an explicit timeout, `dynamodb:Query` on `DerbyDist`, the stream read permissions its mapping needs, and `iot:Publish` and `iot:RetainPublish` on the event topics;
-  - no format field or cutover flag: installation is the cutover and the reader chooses legacy or v2 from the legacy partition (Frozen legacy events).
+  - no format field or cutover flag: installation is the cutover (Retiring legacy events).
+- `backend/modules/lambdaDistPublisher/main.tf` (new)
+  - the `distPublisher` function (handler `dist/distPublisher.handler`, `nodejs22.x`) with `reserved_concurrent_executions = 1`, an explicit timeout, its own role, log group and zip, `dynamodb:Query` on `DerbyDist`, the stream read permissions its mapping needs (`GetRecords`, `GetShardIterator`, `DescribeStream`, `ListStreams` on the `DerbyDist` stream), and `iot:Connect`, `iot:Publish` and `iot:RetainPublish` on the event topics;
+  - inputs: `DistDbArn`, the `DerbyDist` stream ARN, `DeployEnvironment`, `AwsRegion`, `ManagedRolePermissionsBoundaryArn`, and the IoT endpoint;
 - `backend/dynamo.tf`
+  - instantiate the new module beside `derbyDynamoLambda`;
   - enable a `NEW_IMAGE` stream on `derby-distribution`;
   - keep the writer's direct stream mapping at its default retry settings;
   - add the publisher's mapping on the `DerbyDist` stream with an event filter (`INSERT`, `DP` prefix `v2#`), batching window 0, bounded retries, batch bisection on error, a short maximum record age and an on-failure destination;
   - add alarms on `IteratorAge` and errors for both functions and on the logged storage and publish error metrics.
 - `backend/modules/lambdaDerby/src/DdbUtils.js`
-  - update `ddbQueryRaceHistory()` to select the legacy or v2 path by the event's format; remove its `requestCC(..., "CCA")` call for every event; the legacy path otherwise keeps its query and additionally follows `LastEvaluatedKey` so it no longer truncates at 1 MB; and the v2 path returns envelopes `1..H` followed by the `DistV2` seed item, per the Seeding section, and never requests a CCA for a v2 event;
-  - add the replay query for the new route.
+  - retire the legacy read in `ddbQueryRaceHistory()` and remove its `requestCC(..., "CCA")` call, so no code path requests a CCA;
+  - add the range query for `getDist` (one consistent `Query` page per call, a continuation token, and the response's cache classification: immutable, tail or `no-store`).
 - `backend/modules/lambdaDerby/src/derbyMain.js`
-  - add the replay route;
+  - add the `getDist` route (pages and replay);
+  - turn `getRaceHistory` into a compatibility route that returns an empty result with a short cache, so a stale tab still receives `x-client-minimum` and reloads; remove it in a later cleanup once stale tabs are gone;
   - raise `clientMinimumVersion` in the cutover deployment to the first v2-capable frontend version, only after that frontend is deployed and verified.
 - `backend/modules/lambdaDerby/src/shared/permissionLits.js`
-  - add the replay route to the same route lists that `/getRaceHistory` appears in (it is in two), or it will not authorize.
-- Terraform for the replay route (the API and CloudFront configuration files, to be located)
-  - add a CloudFront behavior for `getDist` with caching disabled (or `no-store` honored), separate from the cached `getRaceHistory` behavior, plus any API Gateway or Lambda routing and IAM it needs.
+  - add `getDist` to the same route lists that `/getRaceHistory` appears in (it is in two), or it will not authorize.
+- Terraform for `getDist` (the API and CloudFront configuration files, to be located)
+  - add a dedicated CloudFront behavior for `/app/getDist*` that forwards no `Authorization` header, whitelists the route's query parameters (`orgId`, `orgIz`, `fromSequence`, `toSequence`, `token`), honors the origin `Cache-Control` (minimum TTL 0, default TTL 0, maximum TTL a year) and compresses, plus any API Gateway or Lambda routing and IAM it needs;
+  - decide whether to enable Origin Shield on that behavior.
 - `backend/modules/lambdaSqs/src/ccaMain.js`
   - remove the CCA path entirely: the CCA branch, the optimistic one-per-window lock (`throwIfRecentCcaRequested` and its helpers), the `PK: "CCA"` pointer write and the bulk delete of consolidated items. `ccaMain.js` then writes nothing to `DerbyDist`;
-  - keep CCF. For a legacy event it reads the partition tail plus the latest existing CCA S3 object (as today) and writes only `archive.json`, with no pointer and no deletes. For a v2 event there is no CCA object;
+  - keep CCF. A temporary legacy branch, used only by the pre-cutover archiving, reads the partition tail plus the latest existing CCA S3 object (as today) and writes only `archive.json`, with no pointer and no deletes; remove it after the cutover is verified. For a v2 event there is no CCA object;
   - after the final archive is written, publish a retained zero-byte payload to `derby/{orgId}/dist` to delete the event's retained message (needs `iot:Publish` and `iot:RetainPublish` in `backend/modules/lambdaSqs/main.tf`);
   - share the paginated v2 range reader with `DdbUtils.js` and use it to produce the final CCF archive after the reconciliation barrier, which also reads the source table and backfills any missing items.
 - CloudFront configuration for `getRaceHistory` (to be located)
-  - choose the cache duration for v2 responses, now that a stale seed is safe (see Known risks).
+  - keep a short cache on the compatibility route.
 - `backend/test/runIntegrationTests.js`
   - update `expectedMqttMessageCount` and the per-message `PK`/`SK` shape assertions on the `derby/{orgId}/dist` topic, which assume exactly one MQTT message per source record.
 
 ### Frontend
 
 - `frontend/src/HotLoad.svelte`
-  - accept v2 envelopes live, and load frozen legacy events from the snapshot;
+  - accept v2 envelopes live, keep the legacy load path until the cutover is complete, and remove it afterwards;
   - apply envelope records in order, replacing the in-memory-only `lastUpdate` check in `applyEntityToHist` with the Dexie `at` guard (`bulkGet`, skip when `stored.at > record.at`, `bulkPut` the rest) for live and replayed records, and resolve fetch notices through replay;
+  - load a v2 event's history through aligned `getDist` pages, taking `H` from the retained head, falling back to page-by-page probing when no retained head arrives, and set `lastSequence` from the highest sequence applied;
   - detect duplicate and missing sequences and fill gaps via the replay API;
-  - seed `lastSequence` from the snapshot's `DistV2` item;
   - ignore an empty (zero-byte) message on the distribution topic;
+  - hold the page size `N` as a constant shared with the backend;
   - no change to the version check: the existing `x-client-minimum` interceptor in `stores.js` handles stale bundles.
 - Tests and integration fixtures
-  - loading a frozen legacy event in full, and a v2 event with live envelopes (never mixed);
+  - a v2 event loaded as aligned pages through the retained head, and through the no-retained-head fallback, with live envelopes arriving during the load;
   - replace assumptions that one source update always produces one MQTT message.
 
 ## Open questions
@@ -362,8 +387,8 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 
 - **Batch size.** The 10-record cap and 2-second window mean live batches may often hold only one or two records, so goal 1 (fewer writes and publishes) may deliver little. Goal 2 does not depend on it.
 - **Cache sizing and split threshold.** Choose the head-cache size and the safe split threshold from the first production numbers.
-- **Event size.** Total stored size of a long event's envelopes `1..H` against the 6 MB synchronous Lambda response limit, the read cost per CloudFront miss, the `getRaceHistory` cache duration, and whether CCF can read `1..H` within its one-hour margin. The fallback if an event exceeds the limit is loading history as sequence ranges through the replay route.
-- **Unconsolidated legacy events.** With CCA disabled, a frozen legacy event keeps whatever consolidation state it had at cutover. A large unconsolidated tail loads slower and could approach the 6 MB response limit. The pre-cutover read of each non-archived event reduces this, and the paginated reader prevents silent truncation.
+- **Page size and cache durations.** Choose `N`, the immutable page lifetime and the tail page's `max-age` from real event sizes. A page near 1 MB splits into several responses.
+- **Retained head dependence.** First load without a retained head falls back to probing pages from 1 after a short wait. That is correct but slower, and the fallback's cost grows with the event. Measure how often it happens. Whether CCF can read `1..H` within its one-hour margin is also unmeasured.
 - **Record size.** Whether any single record needs the fetch-notice and S3-overflow path.
 - **Publisher spacing and cap.** The publisher is serialized, and retained publishes to a topic are spaced one second apart, so a busy event retains about once per second. Backlog coalesces into larger batches, and `IteratorAge` is alarmed. Revisit the spacing if measurement shows it matters.
 - **Writer conflicts.** With the cap removed, concurrent writers for one event conflict on the conditional put, and each conflict costs a head re-query. The retry bound must keep exhaustion, which is the accepted-loss path, rare. Measure the conflict rate.
@@ -374,12 +399,12 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 ## Delivery sequence
 
 0. **First-load gap, client part (independent of v2):** instrument `HotLoad`, establish why the live feed did not supply the record, and implement subscribe-first with buffering. No timer-based workaround. The retained head message and replay (the rest of the fix) arrive with v2.
-1. Add frontend and HTTP-reader support for v2 events and frozen legacy events, including the replay route; backend output stays legacy.
+1. Add frontend and HTTP-reader support for v2 events, including the `getDist` page and replay route; the frontend still loads legacy events; backend output stays legacy.
 2. Deploy and validate the compatible frontend.
 3. Add the conditional-put writer, the `distPublisher` and the stream on `DerbyDist`, used only for events created after cutover; remove the writer's concurrency cap and IoT permissions in the same change.
-4. Cut over in a test environment (raise `clientMinimumVersion` only after the frontend is verified) and verify contiguous sequences, gap recovery, replay, oversized records, publisher behavior (out-of-order delivery, retained-head monotonicity under the one-per-second limit, retries) and the retained message's cleanup at event end, concurrent writers racing for one event, first load of a long event through CloudFront, CCF final archives and the reconciliation barrier, IAM for every new permission, and full loading of legacy events.
-5. Cut over in production; existing events become frozen.
-6. Remove the legacy distribution write path in `dynamoMain.js` and the CCA path in `ccaMain.js` and `DdbUtils.js` at cutover; `ccaMain.js` keeps CCF only. Keep the legacy read path, now paginated, for as long as frozen events must remain loadable.
+4. Cut over in a test environment (raise `clientMinimumVersion` only after the frontend is verified) and verify contiguous sequences, gap recovery, replay, oversized records, publisher behavior (out-of-order delivery, retained-head monotonicity under the one-per-second limit, retries) and the retained message's cleanup at event end, concurrent writers racing for one event, first load of a long event through CloudFront, CCF final archives and the reconciliation barrier, IAM for every new permission, the retained-head and no-retained-head first-load paths, and pre-cutover archives loading from `archive.json`.
+5. With no event live, archive every non-archived event (CCF plus the comparison against the source tables), confirm each `archive.json` loads, then cut over in production.
+6. Remove the legacy distribution write path in `dynamoMain.js`, the CCA path and the temporary legacy CCF branch in `ccaMain.js`, the legacy read in `DdbUtils.js`, and the legacy load path in the frontend. `ccaMain.js` keeps CCF for v2 only.
 
 ## Acceptance criteria
 
@@ -389,14 +414,16 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 - An envelope over the MQTT threshold is published as a fetch notice and is recoverable by replay. An envelope over the DynamoDB threshold splits into consecutively numbered envelopes, and a retried invocation may commit them again as duplicate envelopes, which are harmless.
 - A storage write is retried in-process, then logged and alerted without failing the writer invocation. A publish failure fails only the publisher invocation, is retried a bounded number of times by the stream, then logged and alerted; the writer is unaffected, a duplicate publish is ignored by the client, and a client recovers a lost message by replay.
 - The retained head never moves backward: an older envelope processed after a newer commit does not carry the retain flag, a cold publisher does not regress it, and a client recovers any skipped sequence by replay.
-- An oversized final update is recoverable from its retained fetch notice on live delivery and reconnect without a subsequent publish.
-- `getRaceHistory` returns a v2 event as envelopes `1..H` with seed `H`, across multiple query pages, and a stale cached response is repaired by the retained head and replay. The CCF final archive loads through `loadArchivedData`. Frozen legacy events still load in full. Replay returns the requested range, and requests a snapshot reload when the range has expired.
-- A client seeds `lastSequence` from its snapshot (`H` read before the envelope query) and does not spuriously replay on its first live envelope.
+- An oversized final update is recoverable from its retained fetch notice on subscribe and reconnect without a subsequent publish. A live message lost on a connection that stays up is found at the next sequence gap or the next reconnect, not by the retained head.
+- `getDist` returns aligned pages of `N` envelopes. A page that is complete or ends at the size limit carries a long immutable `Cache-Control`; the tail page has a short `max-age`; an unaligned or open-ended range is `no-store`. Each response holds at most one 1 MB `Query` page and a continuation token.
+- A cold client takes `H` from the retained head, loads pages `1..H` in parallel and sets `lastSequence` to the highest sequence applied. With no retained head it falls back to pages from 1 until one is short and reaches the same data. A stale retained head is closed by replay.
+- A first load of a long event reads each completed page from DynamoDB about once per edge location per cache lifetime, not once per viewer.
+- The CCF final archive loads through `loadArchivedData`, and every pre-cutover event loads from its `archive.json`. Replay returns the requested range and reports an archived event when the range has expired.
 - A record with an older `at` in a newly sequenced envelope cannot overwrite a newer stored entity. The cursor still advances after processing.
 - A missing sequence causes deterministic fetch of exactly the missing envelopes through the uncached replay route.
-- Neither `dynamoMain.js` nor `ccaMain.js` writes to `DerbyDist` after cutover, and `getRaceHistory` never requests a CCA. A large frozen legacy event still loads in full, across multiple query pages, through the existing `loadCcaHistory` pointer when one exists.
-- After the cutover deployment, `x-client-minimum` on `getRaceHistory` and the replay route is at least the first v2-capable frontend version, a client below it reloads on its next API call, and a client at or above it does not reload. No environment sets the minimum above its deployed frontend version.
+- Neither `dynamoMain.js` nor `ccaMain.js` writes to `DerbyDist` after cutover, nothing reads the legacy partition, and no code path requests a CCA.
+- After the cutover deployment, `x-client-minimum` on `getRaceHistory` and `getDist` is at least the first v2-capable frontend version, a client below it reloads on its next API call, and a client at or above it does not reload. No environment sets the minimum above its deployed frontend version.
 - Automated tests cover conditional-put conflicts, retries, duplicate delivery, gaps, replay, and loading both event formats.
 - **First-load gap:** a client that opens a v2 event right after a record was written shows that record within a bounded time after the pipeline distributes it (for example 10 seconds), with no manual refresh, whether the envelope was published before or after the subscription. The Playwright flows' `waitForHistory` setup step (in `frontend/e2e/support/fixture.js`) exists only to work around this gap; once it is closed, an e2e that opens the event with no setup wait and asserts the record appears within that bound, run in parallel at least 40 times with no failure, is the check, and the wait can be removed.
 - At most one retain-flagged publish per second reaches an event topic, and only the highest committed sequence per publisher invocation is retained. After CCF completes, the topic's retained message is cleared and a subscribed client ignores the empty message.
-- A new subscriber receives the retained head envelope, and a head more than one ahead of `lastSequence` triggers replay.
+- A new subscriber receives the retained head envelope, and a head more than one ahead of `lastSequence` triggers replay. Every pre-cutover event has a verified `archive.json` before the cutover deployment.
