@@ -1,6 +1,6 @@
 # Proposal: batched `dynamoMain` distribution with contiguous sequences
 
-Date: 2026-09-08. Revised 2026-11-26 after audit and review (sequence-range reads, tolerated duplicate envelopes, a committing writer and a stream-fed publisher, storage and publish failure policy, replay API, immutable cached pages, legacy events archived and retired at cutover, a required retained head message and IoT limits, single conditional-put allocation, no CCA checkpointing, envelope TTL, reconciliation barrier, minimum client version).
+Date: 2026-09-08. Revised 2026-11-26 after audit and review (sequence-range reads, tolerated duplicate envelopes, a committing writer and a stream-fed publisher, storage and publish failure policy, page and replay route, immutable cached pages, legacy events archived and retired at cutover, a required retained head message and IoT limits, single conditional-put allocation, no CCA checkpointing, envelope TTL, reconciliation barrier, minimum client version).
 
 ## Objective
 
@@ -110,9 +110,11 @@ CCA consolidation is disabled. There is no checkpoint, no new `PK: "CCA"` pointe
 
 First load reads the range as **immutable, sequence-aligned pages**, so CloudFront does the work.
 
-- **Pages.** A page is `N` consecutive envelopes: `1..N`, `N+1..2N` and so on. Envelopes are never changed or pruned and sequences are committed contiguously, so a page whose last sequence is committed never changes. The `getDist` route (see Page and replay route) serves a page with a long `Cache-Control` (`public, max-age=<long>, immutable`).
-- **When a response is immutable.** A response is immutable when it ends because it reached the requested `toSequence`, or because it hit the one-page (1 MB) size limit and carries a continuation token. A response that ends because no more envelopes exist yet (the tail page) is not immutable and gets a short `max-age` of a few seconds, tuned later. A stale tail page costs only a longer replay, because the retained head and replay supply anything newer. A request that is not page-aligned, or has no `toSequence`, is `no-store`. This needs no head read: the response itself shows which case applies.
-- **Alignment.** A request is page-aligned when `fromSequence - 1` is a multiple of `N` and `toSequence = fromSequence + N - 1`. The server and the client each hold `N` as a constant. A mismatch only loses cacheability, never correctness.
+- **Pages.** The page at `pageIndex` (zero-based) holds `pageSize` consecutive envelopes, `pageIndex*pageSize+1 .. (pageIndex+1)*pageSize`. Envelopes are never changed or pruned and sequences are committed contiguously, so a page whose last sequence is committed never changes. The `getDist` route (see Page and replay route) serves a complete page with a long `Cache-Control` (`public, max-age=<long>, immutable`).
+- **Requests are valid by construction.** The route takes a page index and a `pageSize`, not a sequence range. The server computes the range from them, so a misaligned or open-ended range cannot be expressed. A malformed request (a missing or non-integer `pageIndex`, a `pageSize` that is not on the server's allowlist, a `throughSequence` outside the page, or a `continuationToken` that fails the audit described under Page and replay route) is a 400. There is no `no-store` case.
+- **When a response is immutable.** A response is immutable when it ends at the page's last sequence, or because it hit the one-page (1 MB) size limit and carries a continuation token. A response that ends because no more envelopes exist yet (the tail page) is not immutable and gets a short `max-age` of a few seconds, tuned later. This needs no head read: the response itself shows which case applies.
+- **Tail pages and `throughSequence`.** A cached tail page can predate envelopes the client already knows exist. The optional `throughSequence=s` parameter is the highest sequence the client has seen. It is part of the cache key, and the origin read happens after `s` was committed, so the response always contains `s`. Clients that saw the same live message request the same URL and share one cache entry, which CloudFront collapses into one origin read. A client passes `throughSequence` only for the page that contains `s`. A client that omits it on first load may receive a copy a few seconds stale, which the retained head and replay close.
+- **Page size in the request.** The client sends the page size as `pageSize`, and `pageSize` is part of the cache key. `pageIndex=3&pageSize=32` therefore means the same sequences forever, and a different `pageSize` is a different cache entry, so a long-cached page can never be misread. The server accepts only values on an allowlist (initially one value) and answers any other `pageSize` with a 400, so a client cannot create arbitrary cache entries. To tune `pageSize`, add the new value to the allowlist, ship a client that sends it, and remove the old value only after the minimum client version excludes clients that still send it. During the transition the two sizes cache separately, which costs only extra origin reads. The client holds its `pageSize` as a constant, and every response echoes `pageSize` and its sequence range so the client can verify the page boundaries.
 - **Cache behavior.** The route gets a dedicated CloudFront behavior that forwards no `Authorization` header (the route is anonymous, and a forwarded bearer would give every signed-in user a separate cache entry), whitelists only the query parameters the route uses, and honors the origin's `Cache-Control`. CloudFront collapses concurrent identical requests per edge location, so each completed page is read from DynamoDB about once per edge location per cache lifetime, however many clients load the event. Origin Shield is an option if first-load bursts still reach the origin.
 - **Response size.** Each response carries at most one DynamoDB `Query` page (1 MB), so the 6 MB synchronous Lambda response limit no longer applies. A page larger than 1 MB is returned as several responses linked by a continuation token. The read cost of a long event is bounded by its number of completed pages, not by the number of viewers.
 
@@ -131,10 +133,10 @@ Reconciliation also surfaces storage writes that were dropped under the failure 
 
 v2 has no time-window read. The frontend never sends `loMicros` or `hiMicros` (`HotLoad.svelte` calls `getRaceHistory?orgId=...&orgIz=...`). One route, `getDist`, serves both uses for a v2 event:
 
-- **First load:** aligned pages, learned from the retained head (see First load and `lastSequence`).
-- **Gap fill:** the replay API reads an explicit sequence range, so a client that knows which sequences are missing requests exactly those.
+- **First load:** pages `0..` up to the head, learned from the retained head (see First load and `lastSequence`).
+- **Gap fill:** the client requests the pages that contain the missing sequences, with `throughSequence` for the page that contains the sequence it has seen, and skips sequences it has already applied.
 
-Both are `DS BETWEEN :lo AND :hi` on the v2 partition with `ConsistentRead = true`, a direct key condition. No timestamp lookup, binary search or index is needed. No caller sends a time window for an event: the repo's only users are two manual probe scripts (`backend/test/recent.sh`, `backend/test/cfDriver.sh`), and nothing outside the repo uses it. Move those two scripts to `getDist` or remove them. `getRaceHistory` remains only as a compatibility route (see Cutover and stale clients).
+Both are a `DS BETWEEN :lo AND :hi` query on the v2 partition (the page's computed range) with `ConsistentRead = true`, a direct key condition. No timestamp lookup, binary search or index is needed. No caller sends a time window for an event: the repo's only users are two manual probe scripts (`backend/test/recent.sh`, `backend/test/cfDriver.sh`), and nothing outside the repo uses it. Move those two scripts to `getDist` or remove them. `getRaceHistory` remains only as a compatibility route (see Cutover and stale clients).
 
 ### Retiring legacy events
 
@@ -228,8 +230,8 @@ Advance `lastSequence` only after successfully processing the envelope, includin
 The client subscribes first, buffering live messages, and then learns the head from the retained head message, which every subscribe delivers. There is no seed in the HTTP response.
 
 1. Subscribe and wait for the SUBACK, then for the retained head for a short grace period (tuned later). The retained message carries the head sequence `H`, as an inline envelope or a fetch notice.
-2. Request pages `1..H` in parallel (`ceil(H / N)` aligned requests, following continuation tokens), and feed the results to the ordered apply queue.
-3. If no retained head arrives within the grace period (a brand-new event, a publisher outage or a cleared message), fetch page 1 and continue with the following pages until one comes back short or empty. That is the tail. This reaches the same data with more round trips, and a retained head that arrives meanwhile is simply ordered by sequence.
+2. Request pages `0 .. floor((H - 1) / pageSize)` in parallel, following continuation tokens, and feed the results to the ordered apply queue. Pass `throughSequence=H` on the page that contains `H`, so it cannot be served from a copy older than `H`.
+3. If no retained head arrives within the grace period (a brand-new event, a publisher outage or a cleared message), fetch page 0 and continue with the following pages until one comes back short or empty (fewer tha `pageSize` envelopes). That is the tail. This reaches the same data with more round trips, and a retained head that arrives meanwhile is simply ordered by sequence.
 4. Set `lastSequence` to the highest sequence actually applied, not to `H`. The retained head is never ahead of the committed data, because it is published after commit, and the pages read afterwards can only contain more. A stale retained head means the client loads fewer pages, and the first live envelope or the next reconnect closes the difference by replay.
 5. Apply buffered messages through the same queue, including fetch notices.
 
@@ -237,13 +239,13 @@ The grace period only chooses between the retained path and the fallback. Correc
 
 ### Page and replay route (`getDist`)
 
-A new route, `GET /getDist?orgId=...&orgIz=...&fromSequence=LO&toSequence=HI[&token=...]`, with the same anonymous permission as `getRaceHistory`:
+A new route, `GET /getDist?orgId=...&orgIz=...&pageIndex=INDEX&pageSize=SIZE[&throughSequence=SEQUENCE][&continuationToken=TOKEN]`, with the same anonymous permission as `getRaceHistory`:
 
-- returns the v2 envelopes with `LO <= sequence <= HI` in order, with consistent reads, at most one DynamoDB `Query` page (1 MB) per response, and a `nextToken` when more remain. `toSequence` is optional and defaults to the current head;
-- is what a client calls for a page and for gap fill. For an inline envelope ahead of the next expected sequence, request `lastSequence + 1` through `sequence - 1`. For a fetch notice, request through `sequence` inclusive;
-- sets `Cache-Control` per response by the rules under First load, CloudFront caching and CCF final archives: immutable for a complete or size-limited aligned page, a few seconds for the tail, and `no-store` for an unaligned or open-ended range;
-- returns only sequences that exist; a requested number above the head is simply absent;
-- when `fromSequence` is older than retention, reports that the event is archived (`no-store`), and the client loads `archive.json`.
+- `pageIndex` (an integer `>= 0`) and `pageSize` (the number of envelopes per page, on the server's allowlist) are required; the server computes the range `pageIndex*pageSize+1 .. (pageIndex+1)*pageSize`. `throughSequence` is optional and must lie inside that range. `continuationToken` is optional and opaque to the client. It is the DynamoDB `LastEvaluatedKey` of the page's `Query`, encoded for the URL, and the server uses it as `ExclusiveStartKey` unchanged: it does not rebuild the key. Before using it the server audits it and answers 400 if the token cannot be decoded, carries any attribute other than `DP` and `DS`, has a `DP` other than `v2#<orgId>` for this request, or has a `DS` outside the page's range. DynamoDB itself rejects a start key outside the query's bounds, which is expected but to be confirmed in a test, so the audit mainly turns that into a clear 400 and keeps unexpected attributes out of the request. Any other combination is a 400;
+- returns `{ pageIndex, pageSize, fromSequence, toSequence, envelopes, continuationToken }`, with the v2 envelopes of the range in order, consistent reads, at most one DynamoDB `Query` page (1 MB) per response, and a `continuationToken` when more remain. Only sequences that exist are returned, so the tail page is short;
+- is the only route a client uses for v2 history, for first load and for gap fill. For a gap `lastSequence + 1 .. b - 1` (or through `b` for a fetch notice), the client requests the pages that contain it, passes `throughSequence=b` for the page that contains `b`, and skips sequences it has already applied. Fetching a covering page costs at most `pageSize` envelopes, and gaps are rare;
+- sets `Cache-Control` per response by the rules under First load, CloudFront caching and CCF final archives: immutable for a complete or size-limited page, a few seconds for the tail. No response is `no-store`;
+- when the page's range has expired because the event is archived, reports that the event is archived (short `max-age`), and the client loads `archive.json`.
 
 On an MQTT reconnect the client does not reload history: resubscribing delivers the retained head, and the client handles it as described under Retained head message, replaying any missing envelopes. It falls back to a full page load only when the replay API reports an archived event or the gap is larger than a configured size.
 
@@ -345,7 +347,7 @@ A stale cached client that opens a v2 event cannot parse envelopes. Its `getRace
   - add alarms on `IteratorAge` and errors for both functions and on the logged storage and publish error metrics.
 - `backend/modules/lambdaDerby/src/DdbUtils.js`
   - retire the legacy read in `ddbQueryRaceHistory()` and remove its `requestCC(..., "CCA")` call, so no code path requests a CCA;
-  - add the range query for `getDist` (one consistent `Query` page per call, a continuation token, and the response's cache classification: immutable, tail or `no-store`).
+  - add the page query for `getDist` (one consistent `Query` page per call over the computed range, a continuation token, request validation that returns 400, and the response's cache classification: immutable or tail).
 - `backend/modules/lambdaDerby/src/derbyMain.js`
   - add the `getDist` route (pages and replay);
   - turn `getRaceHistory` into a compatibility route that returns an empty result with a short cache, so a stale tab still receives `x-client-minimum` and reloads; remove it in a later cleanup once stale tabs are gone;
@@ -353,7 +355,7 @@ A stale cached client that opens a v2 event cannot parse envelopes. Its `getRace
 - `backend/modules/lambdaDerby/src/shared/permissionLits.js`
   - add `getDist` to the same route lists that `/getRaceHistory` appears in (it is in two), or it will not authorize.
 - Terraform for `getDist` (the API and CloudFront configuration files, to be located)
-  - add a dedicated CloudFront behavior for `/app/getDist*` that forwards no `Authorization` header, whitelists the route's query parameters (`orgId`, `orgIz`, `fromSequence`, `toSequence`, `token`), honors the origin `Cache-Control` (minimum TTL 0, default TTL 0, maximum TTL a year) and compresses, plus any API Gateway or Lambda routing and IAM it needs;
+  - add a dedicated CloudFront behavior for `/app/getDist*` that forwards no `Authorization` header, whitelists the route's query parameters (`orgId`, `orgIz`, `pageIndex`, `pageSize`, `throughSequence`, `continuationToken`), honors the origin `Cache-Control` (minimum TTL 0, default TTL 0, maximum TTL a year) and compresses, plus any API Gateway or Lambda routing and IAM it needs;
   - decide whether to enable Origin Shield on that behavior.
 - `backend/modules/lambdaSqs/src/ccaMain.js`
   - remove the CCA path entirely: the CCA branch, the optimistic one-per-window lock (`throwIfRecentCcaRequested` and its helpers), the `PK: "CCA"` pointer write and the bulk delete of consolidated items. `ccaMain.js` then writes nothing to `DerbyDist`;
@@ -369,10 +371,10 @@ A stale cached client that opens a v2 event cannot parse envelopes. Its `getRace
 - `frontend/src/HotLoad.svelte`
   - accept v2 envelopes live, keep the legacy load path until the cutover is complete, and remove it afterwards;
   - apply envelope records in order, replacing the in-memory-only `lastUpdate` check in `applyEntityToHist` with the Dexie `at` guard (`bulkGet`, skip when `stored.at > record.at`, `bulkPut` the rest) for live and replayed records, and resolve fetch notices through replay;
-  - load a v2 event's history through aligned `getDist` pages, taking `H` from the retained head, falling back to page-by-page probing when no retained head arrives, and set `lastSequence` from the highest sequence applied;
-  - detect duplicate and missing sequences and fill gaps via the replay API;
+  - load a v2 event's history through `getDist` pages, taking `H` from the retained head, falling back to page-by-page probing when no retained head arrives, and set `lastSequence` from the highest sequence applied;
+  - detect duplicate and missing sequences and fill gaps by requesting the covering pages with `throughSequence`;
   - ignore an empty (zero-byte) message on the distribution topic;
-  - hold the page size `N` as a constant shared with the backend;
+  - hold the page size as a client constant and send it as `pageSize`;
   - no change to the version check: the existing `x-client-minimum` interceptor in `stores.js` handles stale bundles.
 - Tests and integration fixtures
   - a v2 event loaded as aligned pages through the retained head, and through the no-retained-head fallback, with live envelopes arriving during the load;
@@ -388,7 +390,7 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 
 - **Batch size.** The 10-record cap and 2-second window mean live batches may often hold only one or two records, so goal 1 (fewer writes and publishes) may deliver little. Goal 2 does not depend on it.
 - **Cache sizing and split threshold.** Choose the head-cache size and the safe split threshold from the first production numbers.
-- **Page size and cache durations.** Choose `N`, the immutable page lifetime and the tail page's `max-age` from real event sizes. A page near 1 MB splits into several responses.
+- **Page size and cache durations.** Choose the initial page size, the immutable page lifetime and the tail page's `max-age` from real event sizes. The page size can be changed later by adding a value to the server's allowlist and shipping a client that sends it. A page near 1 MB splits into several responses.
 - **Retained head dependence.** First load without a retained head falls back to probing pages from 1 after a short wait. That is correct but slower, and the fallback's cost grows with the event. Measure how often it happens. Whether CCF can read `1..H` within its one-hour margin is also unmeasured.
 - **Record size.** Whether any single record needs the fetch-notice and S3-overflow path.
 - **Publisher spacing and cap.** The publisher is serialized, and retained publishes to a topic are spaced one second apart in memory, so a busy event retains about once per second. A replacement environment loses that memory and relies on the throttle retry. Backlog coalesces into larger batches, and `IteratorAge` is alarmed. Revisit the spacing if measurement shows it matters.
@@ -417,7 +419,8 @@ Accepted as an ongoing risk for now and not addressed by this proposal: none of 
 - A storage write is retried in-process, then logged and alerted without failing the writer invocation. A publish failure fails only the publisher invocation, is retried a bounded number of times by the stream, then logged and alerted; the writer is unaffected, a duplicate publish is ignored by the client, and a client recovers a lost message by replay.
 - The retained head never moves backward: an older envelope processed after a newer commit does not carry the retain flag, a cold publisher does not regress it, and a client recovers any skipped sequence by replay.
 - An oversized final update is recoverable from its retained fetch notice on subscribe and reconnect without a subsequent publish. A live message lost on a connection that stays up is found at the next sequence gap or the next reconnect, not by the retained head.
-- `getDist` returns aligned pages of `N` envelopes. A page that is complete or ends at the size limit carries a long immutable `Cache-Control`; the tail page has a short `max-age`; an unaligned or open-ended range is `no-store`. Each response holds at most one 1 MB `Query` page and a continuation token.
+- `getDist` takes a page index and an allowlisted `pageSize` and returns that page's envelopes. A complete page, or one that ends at the size limit, carries a long immutable `Cache-Control`; the tail page has a short `max-age`; no response is `no-store`. A missing or malformed `pageIndex`, a `pageSize` not on the allowlist, a `throughSequence` outside the page, or a `continuationToken` that fails the audit is a 400. Each response holds at most one 1 MB `Query` page, a continuation token and its own `pageSize` and range.
+- A gap is filled by requesting the covering pages with `throughSequence` set to the highest sequence seen; the response always contains that sequence, and a client passing the same `throughSequence` shares one cache entry with other clients.
 - A cold client takes `H` from the retained head, loads pages `1..H` in parallel and sets `lastSequence` to the highest sequence applied. With no retained head it falls back to pages from 1 until one is short and reaches the same data. A stale retained head is closed by replay.
 - A first load of a long event reads each completed page from DynamoDB about once per edge location per cache lifetime, not once per viewer.
 - The CCF final archive loads through `loadArchivedData`, and every pre-cutover event loads from its `archive.json`. Replay returns the requested range and reports an archived event when the range has expired.
