@@ -10,9 +10,10 @@ locals {
   alert_name_prefix = "svelte-derby-${replace(var.DeployEnvironment, ".", "-")}"
 
   monitored_lambda_functions = {
-    derbyMain  = module.derbyMainLambda.function_name
-    dynamoMain = module.derbyDynamoLambda.function_name
-    sqsCcaMain = module.sqsLambda.function_name
+    derbyMain     = module.derbyMainLambda.function_name
+    dynamoMain    = module.derbyDynamoLambda.function_name
+    distPublisher = module.distPublisherLambda.function_name
+    sqsCcaMain    = module.sqsLambda.function_name
   }
 }
 
@@ -171,6 +172,53 @@ resource "aws_cloudwatch_metric_alarm" "dynamo_main_iterator_age" {
 
   dimensions = {
     FunctionName = module.derbyDynamoLambda.function_name
+  }
+
+  alarm_actions = [aws_sns_topic.backend_alarms.arn]
+  ok_actions    = [aws_sns_topic.backend_alarms.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "dist_publisher_iterator_age" {
+  depends_on = [aws_sns_topic_policy.backend_alarms]
+
+  alarm_name          = "${local.alert_name_prefix}-distPublisher-iterator-age"
+  alarm_description   = "distPublisher stream processing is more than two minutes behind."
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  evaluation_periods  = 2
+  datapoints_to_alarm = 2
+  metric_name         = "IteratorAge"
+  namespace           = "AWS/Lambda"
+  period              = 60
+  statistic           = "Maximum"
+  threshold           = 120000
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    FunctionName = module.distPublisherLambda.function_name
+  }
+
+  alarm_actions = [aws_sns_topic.backend_alarms.arn]
+  ok_actions    = [aws_sns_topic.backend_alarms.arn]
+}
+
+# Records the publisher gave up on after its bounded retries. The live message
+# is lost (clients recover by replay), so any message here is worth a look.
+resource "aws_cloudwatch_metric_alarm" "dist_publisher_failed_publishes" {
+  depends_on = [aws_sns_topic_policy.backend_alarms]
+
+  alarm_name          = "${local.alert_name_prefix}-distPublisher-failed-publishes"
+  alarm_description   = "distPublisher exhausted its retries for one or more envelopes."
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  evaluation_periods  = 1
+  metric_name         = "NumberOfMessagesSent"
+  namespace           = "AWS/SQS"
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 1
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    QueueName = module.distPublisherLambda.failed_publishes_queue_name
   }
 
   alarm_actions = [aws_sns_topic.backend_alarms.arn]

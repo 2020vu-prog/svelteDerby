@@ -136,6 +136,7 @@ jobs:
           cache: npm
           cache-dependency-path: |
             backend/modules/lambdaDynamo/src/package-lock.json
+            backend/modules/lambdaDistPublisher/src/package-lock.json
             backend/modules/lambdaSqs/src/package-lock.json
             backend/modules/lambdaDerby/src/package-lock.json
             backend/test/package-lock.json
@@ -145,14 +146,14 @@ jobs:
         working-directory: backend
         # Each module dir's dependency install, test, and packaging are all
         # expressed as Make prerequisites (see backend/Makefile and each
-        # module's own Makefile), and the five module dirs are independent
+        # module's own Makefile), and the six module dirs are independent
         # of each other, so -j5 builds them concurrently instead of
         # serializing several builds that each take real time (npm-pack/zip
         # for the Node lambdas, pip install + zip for the Python ones).
         # --output-sync=recurse groups each module's output into one block
         # as it finishes. The root Makefile also prefixes every emitted line
         # with the module name so copied and expanded logs retain context.
-        run: make -j5 --output-sync=recurse lambdaPkgs
+        run: make -j6 --output-sync=recurse lambdaPkgs
 
       - name: Test backend with Node 22
         working-directory: backend/test

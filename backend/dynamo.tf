@@ -92,12 +92,13 @@ resource "null_resource" "seed_derby_orgs" {
   depends_on = [aws_s3_bucket.svelteBucket]
 }
 resource "aws_dynamodb_table" "derby-distribution" {
-  name           = local.distDbName
-  billing_mode   = "PAY_PER_REQUEST"
-  hash_key       = "DP"
-  range_key      = "DS"
-  stream_enabled = false
-  //stream_view_type = "NEW_AND_OLD_IMAGES"
+  name         = local.distDbName
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "DP"
+  range_key    = "DS"
+  # The distPublisher reads committed v2 envelopes from this stream.
+  stream_enabled   = true
+  stream_view_type = "NEW_IMAGE"
   attribute {
     name = "DP"
     type = "S"
@@ -173,6 +174,50 @@ resource "aws_lambda_event_source_mapping" "dynamo_stream_link" {
   maximum_batching_window_in_seconds = 2  // consolidate clustered updates into single iot publish
   batch_size                         = 10 // default of 100 takes too long to process and caused lambda timeout error LOOP!
   //maximum_retry_attempts=5
+}
+module "distPublisherLambda" {
+  source = "./modules/lambdaDistPublisher"
+
+  DistDbArn                         = aws_dynamodb_table.derby-distribution.arn
+  DistDbStreamArn                   = aws_dynamodb_table.derby-distribution.stream_arn
+  DeployEnvironment                 = var.DeployEnvironment
+  AwsRegion                         = var.AwsRegion
+  ManagedRolePermissionsBoundaryArn = var.ManagedRolePermissionsBoundaryArn
+}
+# Publishes committed v2 envelopes to MQTT. Only INSERTs of v2 envelopes
+# (DP begins "v2#") invoke it, so legacy items, TTL deletions and any other
+# writes never do. Live delivery is best effort: a stuck record must not block
+# the shard, so retries are bounded, a failing batch is bisected, and records
+# that still fail go to the failure queue for visibility. Clients recover a
+# missed message by replay.
+resource "aws_lambda_event_source_mapping" "dist_publisher_stream_link" {
+  event_source_arn                   = aws_dynamodb_table.derby-distribution.stream_arn
+  function_name                      = module.distPublisherLambda.function_name
+  starting_position                  = "LATEST"
+  batch_size                         = 25
+  maximum_batching_window_in_seconds = 0
+  bisect_batch_on_function_error     = true
+  maximum_retry_attempts             = 3
+  maximum_record_age_in_seconds      = 900
+
+  filter_criteria {
+    filter {
+      pattern = jsonencode({
+        eventName = ["INSERT"]
+        dynamodb = {
+          NewImage = {
+            DP = { S = [{ prefix = "v2#" }] }
+          }
+        }
+      })
+    }
+  }
+
+  destination_config {
+    on_failure {
+      destination_arn = module.distPublisherLambda.failed_publishes_queue_arn
+    }
+  }
 }
 output "bucket" {
   value = aws_s3_bucket.dstBucket
