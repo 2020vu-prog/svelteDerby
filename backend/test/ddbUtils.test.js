@@ -169,3 +169,76 @@ describe("DdbUtils event config lookup", () => {
         ddbUtils.flushEventCache();
     });
 });
+
+describe("DdbUtils ddbQueryDistPage", () => {
+    const {
+        marshall: marshallItem,
+    } = require("../modules/lambdaDerby/src/node_modules/@aws-sdk/util-dynamodb");
+    const request = {
+        orgId: "Test.1",
+        fromSequence: 97,
+        toSequence: 128,
+        startKey: null,
+    };
+    beforeEach(() => {
+        process.env.DistDbTable = "DistTable";
+    });
+
+    test("issues one consistent, ascending range query on the v2 partition", async () => {
+        const ddbUtils = buildDdbUtils();
+        ddbUtils.ddbClient.send.mockResolvedValue({
+            Items: [
+                marshallItem({
+                    DP: "v2#Test.1",
+                    DS: 97,
+                    committedMicros: 5,
+                    records: [{ PK: "Test.1:RP", SK: "1" }],
+                }),
+            ],
+            LastEvaluatedKey: { DP: { S: "v2#Test.1" }, DS: { N: "97" } },
+        });
+
+        const page = await ddbUtils.ddbQueryDistPage(request);
+
+        const params = ddbUtils.ddbClient.send.mock.calls[0][0].input;
+        expect(params.TableName).toBe("DistTable");
+        expect(params.KeyConditionExpression).toBe(
+            "DP = :dp and DS BETWEEN :lo and :hi"
+        );
+        expect(params.ExpressionAttributeValues).toEqual({
+            ":dp": { S: "v2#Test.1" },
+            ":lo": { N: "97" },
+            ":hi": { N: "128" },
+        });
+        expect(params.ConsistentRead).toBe(true);
+        expect(params.ScanIndexForward).toBe(true);
+        expect(params.Limit).toBeUndefined();
+        expect(params.ExclusiveStartKey).toBeUndefined();
+        expect(page.items[0].DS).toBe(97);
+        expect(page.lastEvaluatedKey).toEqual({
+            DP: { S: "v2#Test.1" },
+            DS: { N: "97" },
+        });
+    });
+
+    test("passes the audited start key through unchanged", async () => {
+        const ddbUtils = buildDdbUtils();
+        ddbUtils.ddbClient.send.mockResolvedValue({ Items: [] });
+        const startKey = { DP: { S: "v2#Test.1" }, DS: { N: "100" } };
+
+        const page = await ddbUtils.ddbQueryDistPage({ ...request, startKey });
+
+        const params = ddbUtils.ddbClient.send.mock.calls[0][0].input;
+        expect(params.ExclusiveStartKey).toBe(startKey);
+        expect(page.items).toEqual([]);
+        expect(page.lastEvaluatedKey).toBeUndefined();
+    });
+
+    test("propagates a DynamoDB error", async () => {
+        const ddbUtils = buildDdbUtils();
+        ddbUtils.ddbClient.send.mockRejectedValue(new Error("boom"));
+        await expect(ddbUtils.ddbQueryDistPage(request)).rejects.toThrow(
+            "boom"
+        );
+    });
+});

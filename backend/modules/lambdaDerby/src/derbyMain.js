@@ -59,6 +59,11 @@ const LambdaEventDispatch = require("./LambdaEventDispatch");
 const { createResponseHelpers } = require("./response");
 const { getShaCars } = require("./utils");
 const requestContext = require("./RequestContext");
+const {
+    parseDistPageRequest,
+    buildDistPageBody,
+    distCacheControl,
+} = require("./distPage.js");
 
 const { buildResponse, getDerbyMainVersionInfo } = createResponseHelpers({
     ssmClient,
@@ -377,6 +382,46 @@ const routeMap = {
             );
             const cacheControl = "max-age=" + cacheMaxSeconds;
             return buildResponse(qr, cacheControl);
+        },
+    },
+    "/getDist": {
+        permission: RoutePermission.ANONYMOUS,
+        allowFrozen: true,
+        h: async (event, apiProps) => {
+            const parsed = parseDistPageRequest(event.queryStringParameters);
+            if (!parsed.ok) {
+                return buildResponse({ statusCode: 400, error: parsed.error });
+            }
+            const { request } = parsed;
+            let page;
+            try {
+                page = await ddbUtils.ddbQueryDistPage(request);
+            } catch (err) {
+                log.error("getDist query failed", err);
+                return buildResponse({
+                    statusCode: 500,
+                    error: "Query Dist Failed",
+                });
+            }
+            const body = buildDistPageBody(
+                request,
+                page.items,
+                page.lastEvaluatedKey
+            );
+            // An archived event whose envelopes have expired loads from
+            // archive.json instead.
+            const archivedEmpty =
+                body.envelopes.length === 0 &&
+                Boolean(
+                    apiProps && apiProps.config && apiProps.config.archived
+                );
+            if (archivedEmpty) {
+                body.archived = true;
+            }
+            return buildResponse(
+                body,
+                distCacheControl(body, { archivedEmpty })
+            );
         },
     },
     "/getTimerHistory": {

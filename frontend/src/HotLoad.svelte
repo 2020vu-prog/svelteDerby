@@ -29,6 +29,12 @@
     //import { mqtt } from "mqtt";
     import * as mqtt from "mqtt";
     import { db } from "#src/eventDb.js";
+    import {
+        isDistMessage,
+        acceptRecords,
+        createDistSequencer,
+        createDistPageLoader,
+    } from "#src/distV2.js";
     import { onMount } from "svelte";
     import { onDestroy } from "svelte";
     import { tick } from "svelte";
@@ -447,7 +453,13 @@
         applyBtnClass();
         // Reconnects need a fresh snapshot. The initial snapshot is started by
         // configChanged only after the subscription acknowledgement.
-        if (client === mqClient && mqttInitialSnapshotComplete) {
+        // A v2 event does not reload: resubscribing delivers the retained
+        // head and any missing envelopes are replayed by sequence.
+        if (
+            client === mqClient &&
+            mqttInitialSnapshotComplete &&
+            !distSequencer.ready
+        ) {
             refreshAfterCurrent(configChangeGeneration);
         }
     }
@@ -482,6 +494,11 @@
                     const topicHandler = activeIotWatch.topic[m.topic];
                     if (!isTopicHandler(topicHandler)) {
                         log.debug("draining skipping, no handler:", m.topic);
+                        continue;
+                    }
+                    if (m.message.length === 0) {
+                        // A zero-byte message clears a retained message.
+                        log.debug("draining skipping, empty:", m.topic);
                         continue;
                     }
                     const jsonMsg = JSON.parse(m.message.toString());
@@ -668,6 +685,11 @@
         refreshInProgressCca = false;
     };
     const applyFromMqMsg = async (json) => {
+        if (isDistMessage(json)) {
+            // v2 envelope or fetch notice: ordered by sequence.
+            await distSequencer.ingest(json);
+            return;
+        }
         refreshInProgressMq = true;
         const hist = getHistFromStore();
         const entityFactory = new EntityFactory({});
@@ -685,6 +707,103 @@
         applyHistToStore(hist);
         refreshInProgressMq = false;
     };
+    // ---- v2 distribution (see docs/TODO/DynamoMainBatchedDistributionProposal.md)
+    let distEvent = { orgId: "", orgIz: "" };
+    async function getDistPage(params) {
+        let url =
+            $raceConfig.baseUrl +
+            "/getDist?orgId=" +
+            encodeURIComponent(distEvent.orgId) +
+            "&orgIz=" +
+            encodeURIComponent(distEvent.orgIz) +
+            "&pageIndex=" +
+            params.pageIndex +
+            "&pageSize=" +
+            params.pageSize;
+        if (params.throughSequence) {
+            url += "&throughSequence=" + params.throughSequence;
+        }
+        if (params.continuationToken) {
+            url +=
+                "&continuationToken=" +
+                encodeURIComponent(params.continuationToken);
+        }
+        const response = await $axios.get(url);
+        return response.data;
+    }
+    const distPageLoader = createDistPageLoader({ getPage: getDistPage });
+    const distSequencer = createDistSequencer({
+        applyEnvelope: applyDistEnvelope,
+        fetchEnvelopes: (from, through) =>
+            distPageLoader.fetchEnvelopes(from, through),
+        onError: (err) => log.error("dist v2 failed", err),
+    });
+    /**
+     * Apply one envelope's records. Dexie is the authority for staleness: a
+     * record is skipped when the stored row has a newer `at`.
+     */
+    async function applyDistEnvelope(envelope) {
+        refreshInProgressMq = true;
+        try {
+            const entityFactory = new EntityFactory({});
+            const hist = getHistFromStore();
+            ensureHistEntityTypes(hist, entityFactory);
+            const entities = (envelope.records || [])
+                .map((r) => entityFactory.build(r))
+                .filter((e) => e);
+
+            const sksByTable = {};
+            for (const e of entities) {
+                if (!db[e.classType]) continue;
+                (sksByTable[e.classType] ||= []).push(e.classKey);
+            }
+            const storedAtByKey = new Map();
+            for (const [table, sks] of Object.entries(sksByTable)) {
+                const rows = await db[table].bulkGet(sks);
+                rows.forEach((row) => {
+                    if (row) storedAtByKey.set(`${table}/${row.SK}`, row.at);
+                });
+            }
+            const { accepted } = acceptRecords(entities, storedAtByKey);
+
+            const pendingBulk = {};
+            // EventHistory is keyed [PK+SK+at]: append-only and idempotent.
+            entities.forEach((e) =>
+                addPendingBulk(pendingBulk, "EventHistory", e)
+            );
+            for (const e of accepted) {
+                const tblHist = hist[e.classType];
+                if (!tblHist) continue;
+                tblHist[e.classKey] = e;
+                addPendingBulk(pendingBulk, e.classType, e);
+            }
+            await flushPendingBulk(pendingBulk);
+            applyHistToStore(hist);
+        } finally {
+            refreshInProgressMq = false;
+        }
+    }
+    /**
+     * First load through getDist pages. Resolves to the loader result, or
+     * `{ supported: false }` when the route is unavailable or fails, in which
+     * case the caller uses the legacy snapshot.
+     */
+    async function loadV2History(orgId, orgIz) {
+        distEvent = { orgId, orgIz };
+        try {
+            return await distPageLoader.loadHistory(() =>
+                distSequencer.bufferedHead()
+            );
+        } catch (err) {
+            log.warn("getDist unavailable, using legacy snapshot", err);
+            return {
+                envelopes: [],
+                head: 0,
+                archived: false,
+                supported: false,
+            };
+        }
+    }
     const applyHistToStore = (hist) => {
         $driverMap = Object.fromEntries(
             Object.entries(hist.Participant).filter(
@@ -1025,32 +1144,28 @@
             //watchIot can now invoke http refresh on re-connect
             //await watchIot("fdr");
 
-            const url =
-                $raceConfig.baseUrl +
-                "/getRaceHistory?orgId=" +
-                $raceConfig.orgId +
-                "&orgIz=" +
-                $raceConfig.orgIz;
-            try {
-                const response = await $axios.get(url);
-                if (
-                    refreshOrgId !== $raceConfig.orgId ||
-                    refreshOrgIz !== $raceConfig.orgIz ||
-                    (expectedGeneration !== undefined &&
-                        expectedGeneration !== configChangeGeneration)
-                ) {
-                    log.debug(`${tag} discarding stale response`);
-                    staleResponse = true;
-                } else {
-                    log.debug("history:" + response.data.length);
-                    //log.debug("history:",response.data);
-                    const pendingBulk = {};
-                    await parseAndApply(response, true, pendingBulk);
-                    await flushPendingBulk(pendingBulk);
-                    ecFromDexie = await db.EventConfig.toArray();
-                }
-            } catch (err) {
-                log.debug(err);
+            const isStale = () =>
+                refreshOrgId !== $raceConfig.orgId ||
+                refreshOrgIz !== $raceConfig.orgIz ||
+                (expectedGeneration !== undefined &&
+                    expectedGeneration !== configChangeGeneration);
+
+            // Live messages that arrive while loading are buffered.
+            distSequencer.reset();
+            const v2 = await loadV2History(refreshOrgId, refreshOrgIz);
+            if (isStale()) {
+                log.debug(`${tag} discarding stale v2 response`);
+                staleResponse = true;
+            } else if (v2.supported && v2.archived) {
+                await loadArchivedData();
+            } else if (v2.supported && v2.head > 0) {
+                await distSequencer.completeInitialLoad(v2.envelopes);
+                ecFromDexie = await db.EventConfig.toArray();
+            } else {
+                // No v2 envelopes: a legacy event, or a v2 event with none
+                // yet. The latter is ready for its first envelope.
+                if (v2.supported) await distSequencer.completeInitialLoad([]);
+                staleResponse = await loadLegacySnapshot(isStale, tag);
             }
         }
         refreshInProgressButton = false;
@@ -1059,6 +1174,31 @@
         log.debug(`${tag} done ${$recentRefreshMs}`);
         return true;
     };
+    /** Returns true when the response was stale and discarded. */
+    async function loadLegacySnapshot(isStale, tag) {
+        const url =
+            $raceConfig.baseUrl +
+            "/getRaceHistory?orgId=" +
+            $raceConfig.orgId +
+            "&orgIz=" +
+            $raceConfig.orgIz;
+        try {
+            const response = await $axios.get(url);
+            if (isStale()) {
+                log.debug(`${tag} discarding stale response`);
+                return true;
+            }
+            log.debug("history:" + response.data.length);
+            //log.debug("history:",response.data);
+            const pendingBulk = {};
+            await parseAndApply(response, true, pendingBulk);
+            await flushPendingBulk(pendingBulk);
+            ecFromDexie = await db.EventConfig.toArray();
+        } catch (err) {
+            log.debug(err);
+        }
+        return false;
+    }
     async function refreshAfterCurrent(expectedGeneration) {
         while (refreshInProgressButton) {
             if (expectedGeneration !== configChangeGeneration) return false;
