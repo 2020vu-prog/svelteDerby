@@ -266,6 +266,41 @@ resource "aws_cloudfront_distribution" "derbyApp" {
     viewer_protocol_policy = "redirect-to-https"
   }
 
+  # getDist serves immutable, sequence-aligned pages of distribution envelopes
+  # (see docs/TODO/DynamoMainBatchedDistributionProposal.md). It is anonymous,
+  # so no Authorization header is forwarded: a forwarded bearer token would
+  # give every signed-in user a separate cache entry. Only the query
+  # parameters the route reads are part of the cache key, and the origin's
+  # Cache-Control decides the lifetime. This must precede "/app/*".
+  ordered_cache_behavior {
+    path_pattern     = "/app/getDist*"
+    allowed_methods  = ["GET", "HEAD"]
+    cached_methods   = ["GET", "HEAD"]
+    target_origin_id = local.app_origin_id
+
+    forwarded_values {
+      query_string = true
+      query_string_cache_keys = [
+        "orgId",
+        "orgIz",
+        "pageIndex",
+        "pageSize",
+        "throughSequence",
+        "continuationToken",
+      ]
+
+      cookies {
+        forward = "none"
+      }
+    }
+
+    min_ttl                = 0
+    default_ttl            = 0
+    max_ttl                = 31536000
+    compress               = true
+    viewer_protocol_policy = "redirect-to-https"
+  }
+
   # Cache behavior with precedence 1
   ordered_cache_behavior {
     path_pattern     = "/app/*"

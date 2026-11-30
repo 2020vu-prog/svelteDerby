@@ -1,5 +1,6 @@
 const EntityFactory = require("./shared/EntityFactory.js");
 const log = require("loglevel");
+const { distPartition } = require("./distPage.js");
 const requestContext = require("./RequestContext");
 const {
     BatchWriteItemCommand,
@@ -357,6 +358,34 @@ class DdbUtils {
             log.debug("queryRaceHistory failed: ", err, err.stack); // an error occurred
         }
         return [{ error: "Query History Failed" }, 5];
+    }
+    /**
+     * One consistent Query page of v2 envelopes for `getDist`. The request is
+     * already validated (see distPage.js). Returns the unmarshalled items in
+     * sequence order and the Query's LastEvaluatedKey, if any. Throws on a
+     * DynamoDB error.
+     */
+    async ddbQueryDistPage(request) {
+        const params = {
+            TableName: process.env.DistDbTable,
+            KeyConditionExpression: "DP = :dp and DS BETWEEN :lo and :hi",
+            ExpressionAttributeValues: {
+                ":dp": { S: distPartition(request.orgId) },
+                ":lo": { N: String(request.fromSequence) },
+                ":hi": { N: String(request.toSequence) },
+            },
+            ConsistentRead: true,
+            ScanIndexForward: true,
+        };
+        if (request.startKey) {
+            params.ExclusiveStartKey = request.startKey;
+        }
+        log.debug("dist page query: " + JSON.stringify(params));
+        const data = await this.ddbClient.send(new QueryCommand(params));
+        return {
+            items: this.unmarshallResultsToArray(data),
+            lastEvaluatedKey: data.LastEvaluatedKey,
+        };
     }
     async ddbQueryEventConfig(eventKey) {
         var containsValues = {};
