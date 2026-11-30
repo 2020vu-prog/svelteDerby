@@ -458,7 +458,7 @@
         if (
             client === mqClient &&
             mqttInitialSnapshotComplete &&
-            !distSequencer.ready
+            !distSequencer.active
         ) {
             refreshAfterCurrent(configChangeGeneration);
         }
@@ -755,7 +755,8 @@
             const sksByTable = {};
             for (const e of entities) {
                 if (!db[e.classType]) continue;
-                (sksByTable[e.classType] ||= []).push(e.classKey);
+                // Dexie's primary key is SK, which is not always classKey.
+                (sksByTable[e.classType] ||= []).push(e.SK);
             }
             const storedAtByKey = new Map();
             for (const [table, sks] of Object.entries(sksByTable)) {

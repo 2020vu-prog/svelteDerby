@@ -30,7 +30,9 @@ export function isFetchNotice(json) {
 
 /**
  * The `at` guard. `entities` are built records in envelope order;
- * `storedAtByKey` maps `${classType}/${classKey}` to the `at` already stored.
+ * `storedAtByKey` maps `${classType}/${SK}` to the `at` already stored. The key
+ * is the entity's `SK`, the Dexie primary key, which is not always its
+ * `classKey` (an EventConfig's classKey is the orgId, its SK `orgIz:orgId`).
  * A record is skipped when the stored `at`, or an earlier record of the same
  * entity accepted from this envelope, is newer. An equal `at` is accepted: for
  * a duplicate of the same write that is idempotent.
@@ -42,7 +44,7 @@ export function acceptRecords(entities, storedAtByKey) {
     const accepted = [];
     let skipped = 0;
     for (const e of entities) {
-        const key = `${e.classType}/${e.classKey}`;
+        const key = `${e.classType}/${e.SK}`;
         const known = newest.get(key);
         if (known !== undefined && known > e.at) {
             skipped++;
@@ -164,6 +166,14 @@ export function createDistSequencer({
         get ready() {
             return ready;
         },
+        /**
+         * True once this event is known to use v2: the first load is done and
+         * at least one envelope was applied. A legacy event, and a v2 event
+         * with no envelopes yet, are ready but not active.
+         */
+        get active() {
+            return ready && lastSequence > 0;
+        },
     };
 }
 
@@ -231,6 +241,16 @@ export function createDistPageLoader({
         };
     }
 
+    /**
+     * The highest sequence known to exist on page `i` when the highest known
+     * sequence overall is `head`. Passing it as `throughSequence` keeps a
+     * cached incomplete copy of an earlier page from being served. Every page
+     * before the head's page is known complete, so it uses its last sequence.
+     */
+    function knownThrough(i, headIndex, head) {
+        return i === headIndex ? head : (i + 1) * pageSize;
+    }
+
     return {
         fetchPage,
 
@@ -264,20 +284,19 @@ export function createDistPageLoader({
                     supported: true,
                 };
             }
-            // A cached tail copy of page 0 may predate the head we know.
-            if (
-                distPageIndexOf(head, pageSize) === 0 &&
-                maxSequence(first.envelopes) < head
-            ) {
-                first = await fetchPage(0, head);
+            const lastIndex = distPageIndexOf(head, pageSize);
+            // A cached tail copy of page 0 may predate what we know exists:
+            // the head, or for an earlier page, its last sequence.
+            const page0Needs = lastIndex === 0 ? head : pageSize;
+            if (maxSequence(first.envelopes) < page0Needs) {
+                first = await fetchPage(0, page0Needs);
             }
 
             const pages = [first];
-            const lastIndex = distPageIndexOf(head, pageSize);
             const indexes = [];
             for (let i = 1; i <= lastIndex; i++) indexes.push(i);
             const rest = await mapLimit(indexes, concurrency, (i) =>
-                fetchPage(i, i === lastIndex ? head : undefined)
+                fetchPage(i, knownThrough(i, lastIndex, head))
             );
             pages.push(...rest);
 
@@ -308,8 +327,9 @@ export function createDistPageLoader({
 
         /**
          * Envelopes `fromSequence..throughSequence` for gap fill or a fetch
-         * notice: the covering pages, with `throughSequence` on the page that
-         * holds it. Extra envelopes in those pages are returned too; the
+         * notice: the covering pages, each with `throughSequence` set to what is
+         * known to exist on it (the last sequence of an earlier page, the
+         * requested sequence on the last). Extra envelopes in those pages are returned too; the
          * sequencer skips the ones already applied.
          */
         async fetchEnvelopes(fromSequence, throughSequence) {
@@ -318,7 +338,7 @@ export function createDistPageLoader({
             const indexes = [];
             for (let i = firstIndex; i <= lastIndex; i++) indexes.push(i);
             const pages = await mapLimit(indexes, concurrency, (i) =>
-                fetchPage(i, i === lastIndex ? throughSequence : undefined)
+                fetchPage(i, knownThrough(i, lastIndex, throughSequence))
             );
             return pages
                 .flatMap((p) => p.envelopes)

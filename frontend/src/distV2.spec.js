@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import EntityFactory from "../../backend/modules/lambdaDerby/src/shared/EntityFactory.js";
 import {
     isDistMessage,
     acceptRecords,
@@ -13,7 +14,12 @@ const env = (sequence) => ({
     records: [],
 });
 const notice = (sequence) => ({ orgId: "o", sequence, fetchRequired: true });
-const ent = (classType, classKey, at) => ({ classType, classKey, at });
+const ent = (classType, SK, at) => ({
+    classType,
+    classKey: "ck-" + SK,
+    SK,
+    at,
+});
 
 describe("isDistMessage", () => {
     it("recognizes envelopes and fetch notices", () => {
@@ -50,7 +56,7 @@ describe("acceptRecords", () => {
                 ["RacePhase/2", 20],
             ])
         );
-        expect(r.accepted.map((e) => e.classKey)).toEqual(["1", "2", "3"]);
+        expect(r.accepted.map((e) => e.SK)).toEqual(["1", "2", "3"]);
     });
     it("compares later records of one entity against the earlier staged one", () => {
         const r = acceptRecords(
@@ -58,6 +64,21 @@ describe("acceptRecords", () => {
             new Map()
         );
         expect(r.accepted.map((e) => e.at)).toEqual([50]);
+        expect(r.skipped).toBe(1);
+    });
+    it("keys an EventConfig by its SK, not its classKey (the orgId)", () => {
+        const factory = new EntityFactory({});
+        const config = factory.build({
+            PK: "EventConfig",
+            SK: "kcMO:Test.1",
+            orgIz: "kcMO",
+            orgId: "Test.1",
+            at: 5,
+        });
+        expect(config.classKey).not.toBe(config.SK); // the trap
+        const stored = new Map([[`EventConfig/${config.SK}`, 9]]);
+        const r = acceptRecords([config], stored);
+        expect(r.accepted).toEqual([]);
         expect(r.skipped).toBe(1);
     });
     it("treats the same key in different tables as different entities", () => {
@@ -218,6 +239,20 @@ describe("createDistSequencer", () => {
         expect(applied).toEqual([1]);
     });
 
+    it("is active only once an envelope has been applied", async () => {
+        const { s } = sequencer();
+        expect(s.active).toBe(false);
+        // A legacy event (or an empty v2 event) is ready but not active, so a
+        // reconnect still reloads it over HTTP.
+        await s.completeInitialLoad([]);
+        expect(s.ready).toBe(true);
+        expect(s.active).toBe(false);
+        await s.ingest(env(1));
+        expect(s.active).toBe(true);
+        s.reset();
+        expect(s.active).toBe(false);
+    });
+
     it("reset forgets position and buffer", async () => {
         const { s, applied } = sequencer();
         await s.completeInitialLoad([env(1)]);
@@ -274,7 +309,9 @@ describe("createDistPageLoader.loadHistory", () => {
         expect(sequences(r)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
         expect(r.head).toBe(10);
         const withThrough = server.calls.filter((c) => c.throughSequence);
+        // Earlier pages are known complete, so they pass their last sequence.
         expect(withThrough).toEqual([
+            { pageIndex: 1, pageSize: 4, throughSequence: 8 },
             { pageIndex: 2, pageSize: 4, throughSequence: 10 },
         ]);
     });
@@ -385,6 +422,66 @@ describe("createDistPageLoader.loadHistory", () => {
     });
 });
 
+// A getDist whose answer for a page is a stale cached copy (the first `stale`
+// envelopes only) unless the request names a throughSequence that reaches past
+// what the stale copy holds, which is a different cache key.
+function cachedServer(committed, staleByPage, pageSize = 4) {
+    const calls = [];
+    const getPage = async (params) => {
+        calls.push(params);
+        const from = params.pageIndex * pageSize + 1;
+        const to = (params.pageIndex + 1) * pageSize;
+        const staleCount = staleByPage[params.pageIndex];
+        const staleTo = staleCount === undefined ? to : from + staleCount - 1;
+        const reaches =
+            params.throughSequence && params.throughSequence > staleTo;
+        const upTo = Math.min(to, committed, reaches ? to : staleTo);
+        const envelopes = [];
+        for (let s = from; s <= upTo; s++) envelopes.push(env(s));
+        return { envelopes, continuationToken: null };
+    };
+    return { getPage, calls };
+}
+
+describe("cached earlier tail pages", () => {
+    it("initial load refreshes an earlier page that is cached incomplete", async () => {
+        // page 0 cached holding only 1..2; the retained head is 6
+        const server = cachedServer(6, { 0: 2 });
+        const loader = createDistPageLoader({
+            getPage: server.getPage,
+            pageSize: 4,
+        });
+        const r = await loader.loadHistory(() => 6);
+        expect(sequences(r)).toEqual([1, 2, 3, 4, 5, 6]);
+    });
+
+    it("a middle page is requested complete when the head is known", async () => {
+        const server = cachedServer(10, { 1: 1 });
+        const loader = createDistPageLoader({
+            getPage: server.getPage,
+            pageSize: 4,
+        });
+        const r = await loader.loadHistory(() => 10);
+        expect(sequences(r)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    });
+
+    it("gap fill refreshes an earlier cached-incomplete page", async () => {
+        const server = cachedServer(6, { 0: 2 });
+        const loader = createDistPageLoader({
+            getPage: server.getPage,
+            pageSize: 4,
+        });
+        const s = createDistSequencer({
+            applyEnvelope: async () => {},
+            fetchEnvelopes: (from, through) =>
+                loader.fetchEnvelopes(from, through),
+        });
+        await s.completeInitialLoad([env(1), env(2)]);
+        await s.ingest(env(6));
+        expect(s.lastSequence).toBe(6);
+    });
+});
+
 describe("createDistPageLoader.fetchEnvelopes", () => {
     it("fetches the covering pages with throughSequence on the last", async () => {
         const server = fakeServer(12);
@@ -396,8 +493,15 @@ describe("createDistPageLoader.fetchEnvelopes", () => {
         expect(got.map((e) => e.sequence)).toEqual([
             3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
         ]);
-        expect(server.calls.filter((c) => c.throughSequence)).toEqual([
-            { pageIndex: 2, pageSize: 4, throughSequence: 10 },
+        expect(
+            server.calls
+                .filter((c) => c.throughSequence)
+                .map((c) => [c.pageIndex, c.throughSequence])
+                .sort()
+        ).toEqual([
+            [0, 4],
+            [1, 8],
+            [2, 10],
         ]);
         expect(server.calls.map((c) => c.pageIndex).sort()).toEqual([0, 1, 2]);
     });
