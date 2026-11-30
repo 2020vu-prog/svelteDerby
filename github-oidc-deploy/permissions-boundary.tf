@@ -21,6 +21,7 @@ data "aws_iam_policy_document" "managed_role_boundary" {
       "iot:AttachPrincipalPolicy",
       "iot:Connect",
       "iot:Publish",
+      "iot:RetainPublish",
       "iot:Receive",
       "iot:Subscribe",
       "logs:CreateLogGroup",
