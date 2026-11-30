@@ -48,6 +48,7 @@ const ApiRaceStanding = require("./ApiRaceStanding");
 const LogUtils = require("./LogUtils");
 const DriverDelegationService = require("./DriverDelegationService");
 const ParticipantService = require("./ParticipantService");
+const DistPageService = require("./DistPageService");
 const IotService = require("./IotService");
 const S3MediaService = require("./S3MediaService");
 const RaceProgressionService = require("./RaceProgressionService");
@@ -59,11 +60,6 @@ const LambdaEventDispatch = require("./LambdaEventDispatch");
 const { createResponseHelpers } = require("./response");
 const { getShaCars } = require("./utils");
 const requestContext = require("./RequestContext");
-const {
-    parseDistPageRequest,
-    buildDistPageBody,
-    distCacheControl,
-} = require("./distPage.js");
 
 const { buildResponse, getDerbyMainVersionInfo } = createResponseHelpers({
     ssmClient,
@@ -77,6 +73,7 @@ const discordUtils = new DiscordUtils(ddbUtils);
 const logUtils = new LogUtils(ddbUtils);
 const driverDelegationService = new DriverDelegationService(ddbUtils);
 const participantService = new ParticipantService(ddbUtils);
+const distPageService = new DistPageService(ddbUtils);
 const iotService = new IotService(iotClient, ddbUtils);
 const s3MediaService = new S3MediaService(s3Client);
 const raceProgressionService = new RaceProgressionService({
@@ -384,46 +381,6 @@ const routeMap = {
             return buildResponse(qr, cacheControl);
         },
     },
-    "/getDist": {
-        permission: RoutePermission.ANONYMOUS,
-        allowFrozen: true,
-        h: async (event, apiProps) => {
-            const parsed = parseDistPageRequest(event.queryStringParameters);
-            if (!parsed.ok) {
-                return buildResponse({ statusCode: 400, error: parsed.error });
-            }
-            const { request } = parsed;
-            let page;
-            try {
-                page = await ddbUtils.ddbQueryDistPage(request);
-            } catch (err) {
-                log.error("getDist query failed", err);
-                return buildResponse({
-                    statusCode: 500,
-                    error: "Query Dist Failed",
-                });
-            }
-            const body = buildDistPageBody(
-                request,
-                page.items,
-                page.lastEvaluatedKey
-            );
-            // An archived event whose envelopes have expired loads from
-            // archive.json instead.
-            const archivedEmpty =
-                body.envelopes.length === 0 &&
-                Boolean(
-                    apiProps && apiProps.config && apiProps.config.archived
-                );
-            if (archivedEmpty) {
-                body.archived = true;
-            }
-            return buildResponse(
-                body,
-                distCacheControl(body, { archivedEmpty })
-            );
-        },
-    },
     "/getTimerHistory": {
         permission: RoutePermission.CAN_TIMER_CONFIG,
         allowFrozen: true,
@@ -689,6 +646,9 @@ function createApiRouter() {
         )
         .use((router) =>
             participantService.registerRoutes(router, { buildResponse })
+        )
+        .use((router) =>
+            distPageService.registerRoutes(router, { buildResponse })
         );
 }
 
