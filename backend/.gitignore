@@ -1,3 +1,4 @@
 cjwAws.sh
 sandboxAws.sh
 package.zip
+modules/lambdaDistPublisher/src/dist/

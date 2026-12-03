@@ -23,6 +23,6 @@ fi
 source_files=()
 while IFS= read -r -d '' file; do
     source_files+=("$file")
-done < <(git ls-files -z -- '*.js' '*.mjs' '*.svelte')
+done < <(git ls-files -z -- '*.js' '*.mjs' '*.svelte' '*.ts')
 
 "$prettier_bin" "$mode" --plugin="$prettier_svelte_plugin" "${source_files[@]}"

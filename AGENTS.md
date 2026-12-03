@@ -7,6 +7,7 @@
   - From the repository root: `./prettier.sh --check`.
   - From `frontend`: `npm test` and `npm run test:components`.
   - From `backend/test`: `npm ci`, then `npm run test:unit` (Node 22 and npm 10; no AWS credentials needed).
+  - From `backend/modules/lambdaDistPublisher/src`: `npm ci`, then `npm test` (compiles the TypeScript and runs its tests).
   - From the repository root: `terraform fmt -check -recursive .`.
   - From `backend`: `terraform init -backend=false -lockfile=readonly`.
 - Install the dependencies required by the workflow when needed, including the backend lambdaDerby dependencies used by frontend route tests.
