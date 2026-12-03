@@ -31,8 +31,7 @@ const sqsEvent = (body) => ({
     Records: [{ body: JSON.stringify(body) }],
 });
 
-test("CCF archives queried records and removes them from DynamoDB", async (t) => {
-    const dynamoCommands = [];
+test("CCF writes the final archive and nothing to DynamoDB", async (t) => {
     const s3Commands = [];
     const distributionItem = {
         DP: "org-1",
@@ -42,17 +41,9 @@ test("CCF archives queried records and removes them from DynamoDB", async (t) =>
     };
 
     t.mock.method(DynamoDBClient.prototype, "send", async (command) => {
-        dynamoCommands.push(command);
-        if (command instanceof QueryCommand) {
-            return {
-                Items: [marshall(distributionItem)],
-                ConsumedCapacity: { CapacityUnits: 0.5 },
-            };
-        }
-        if (command instanceof BatchWriteItemCommand) {
-            return { ConsumedCapacity: [] };
-        }
-        assert.fail(`Unexpected DynamoDB command: ${command.constructor.name}`);
+        assert.ok(command instanceof QueryCommand);
+        const dp = command.input.ExpressionAttributeValues[":v0"].S;
+        return { Items: dp === "org-1" ? [marshall(distributionItem)] : [] };
     });
     t.mock.method(DynamoDBDocumentClient.prototype, "send", async (command) => {
         assert.fail(`CCF should not use the lock: ${command.constructor.name}`);
@@ -79,16 +70,6 @@ test("CCF archives queried records and removes them from DynamoDB", async (t) =>
         "archive/org-path/org-1/archive.json"
     );
     assert.deepEqual(JSON.parse(s3Commands[0].input.Body), [distributionItem]);
-
-    const batchWrites = dynamoCommands.filter(
-        (command) => command instanceof BatchWriteItemCommand
-    );
-    assert.equal(batchWrites.length, 2);
-    assert.ok(batchWrites[0].input.RequestItems.Distribution[0].PutRequest);
-    assert.deepEqual(
-        batchWrites[1].input.RequestItems.Distribution[0].DeleteRequest.Key,
-        marshall({ DP: "org-1", DS: 123 })
-    );
 });
 
 test("CCA updates a stale organization lock before creating an archive", async (t) => {
@@ -176,72 +157,33 @@ test("recent CCA request is suppressed without logging an error", async (t) => {
     );
 });
 
-test("existing CCA archive contents are included in the next archive", async (t) => {
-    const previousItem = { DP: "org-3", DS: 1, archived: true };
-    const pointer = {
-        DP: "org-3",
-        DS: 2,
-        PK: "CCA",
-        s3: "archive/org-path/org-3/previous.json",
-    };
-    const s3Commands = [];
-
-    t.mock.method(DynamoDBClient.prototype, "send", async (command) => {
-        if (command instanceof QueryCommand) {
-            return {
-                Items: [marshall(pointer)],
-                ConsumedCapacity: { CapacityUnits: 0.5 },
-            };
-        }
-        if (command instanceof BatchWriteItemCommand) {
-            return { ConsumedCapacity: [] };
-        }
-        assert.fail(`Unexpected DynamoDB command: ${command.constructor.name}`);
-    });
-    t.mock.method(S3Client.prototype, "send", async (command) => {
-        s3Commands.push(command);
-        if (command instanceof GetObjectCommand) {
-            return {
-                Body: {
-                    transformToString: async () =>
-                        JSON.stringify([previousItem]),
-                },
-            };
-        }
-        if (command instanceof PutObjectCommand) {
-            return {};
-        }
-        assert.fail(`Unexpected S3 command: ${command.constructor.name}`);
+test("a failed final archive rejects so SQS redelivers it", async (t) => {
+    t.mock.method(DynamoDBClient.prototype, "send", async () => {
+        throw new Error("query failed");
     });
 
-    await handler(
-        sqsEvent({
-            orgId: "org-3",
-            orgIz: "org-path",
-            ccType: "CCF",
-        })
+    await assert.rejects(
+        handler(
+            sqsEvent({
+                orgId: "org-4",
+                orgIz: "org-path",
+                ccType: "CCF",
+            })
+        ),
+        /query failed/
     );
-
-    assert.equal(s3Commands[0].input.Key, pointer.s3);
-    assert.deepEqual(JSON.parse(s3Commands[1].input.Body), [
-        pointer,
-        previousItem,
-    ]);
 });
 
-test("record failures are logged and do not reject the SQS batch", async (t) => {
-    t.mock.method(DynamoDBClient.prototype, "send", async (command) => {
-        if (command instanceof QueryCommand) {
-            throw new Error("query failed");
-        }
-        assert.fail(`Unexpected DynamoDB command: ${command.constructor.name}`);
+test("a failed CCA is logged and does not reject the SQS batch", async (t) => {
+    t.mock.method(DynamoDBDocumentClient.prototype, "send", async () => {
+        throw new Error("lock failed");
     });
 
     const result = await handler(
         sqsEvent({
-            orgId: "org-4",
+            orgId: "org-5",
             orgIz: "org-path",
-            ccType: "CCF",
+            ccType: "CCA",
         })
     );
 

@@ -26,6 +26,8 @@ jobs:
             frontend/package-lock.json
             backend/modules/lambdaDerby/src/package-lock.json
             backend/test/package-lock.json
+            backend/modules/lambdaDynamo/src/package-lock.json
+            backend/modules/lambdaSqs/src/package-lock.json
 
       - name: Install frontend formatting tools
         working-directory: frontend
@@ -60,6 +62,20 @@ jobs:
         working-directory: backend/test
         run: |
           npm run test:unit -- --silent
+          git diff --exit-code
+
+      - name: Install and test the distribution writer
+        working-directory: backend/modules/lambdaDynamo/src
+        run: |
+          npm ci
+          npm test
+          git diff --exit-code
+
+      - name: Install and test the final archiver
+        working-directory: backend/modules/lambdaSqs/src
+        run: |
+          npm ci
+          npm test
           git diff --exit-code
 
       # The publisher is TypeScript: compile it (a type check) and run its

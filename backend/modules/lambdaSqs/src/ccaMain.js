@@ -18,6 +18,7 @@ const {
     S3Client,
 } = require("@aws-sdk/client-s3");
 const { randomUUID } = require("node:crypto");
+const { createDefaultDeps, writeFinalArchive } = require("./finalArchive.js");
 const s3 = new S3Client({ region: process.env.AwsRegion });
 const ddbClient = new DynamoDBClient({ region: process.env.AwsRegion });
 const rawMarshallOptions = {
@@ -272,11 +273,7 @@ async function ddbQueryRaceHistory(qsp) {
     return [{ error: "Query History Failed" }, cacheMaxSeconds];
 }
 function getPutObjectName(msg, now) {
-    if (msg.ccType === "CCF") {
-        return "archive/" + msg.orgIz + "/" + msg.orgId + "/archive.json";
-    } else {
-        return "archive/" + msg.orgIz + "/" + msg.orgId + "/" + now + ".json";
-    }
+    return "archive/" + msg.orgIz + "/" + msg.orgId + "/" + now + ".json";
 }
 async function putS3(msg, newItems, oldItems) {
     const items = [...newItems, ...oldItems];
@@ -364,11 +361,16 @@ const getKeyNames = (items) => {
 
 exports.handler = async function (event, context) {
     log.info("ccaMain handler go:", event);
+    const finalRequests = [];
     await asyncForEach(event.Records, async (record) => {
         const { body } = record;
         log.debug("sqs b4PutAndGet:", body);
         try {
             const parsedQsp = JSON.parse(body);
+            if (parsedQsp.ccType === "CCF") {
+                finalRequests.push(parsedQsp);
+                return;
+            }
             await throwIfRecentCcaRequested(parsedQsp);
             const items = await ddbQueryRaceHistory(parsedQsp);
 
@@ -383,6 +385,11 @@ exports.handler = async function (event, context) {
             log.error("s3 error:", err);
         }
     });
+
+    // Not caught: a failed final archive must be redelivered by SQS.
+    for (const request of finalRequests) {
+        await writeFinalArchive(request, createDefaultDeps());
+    }
 
     return {};
 };

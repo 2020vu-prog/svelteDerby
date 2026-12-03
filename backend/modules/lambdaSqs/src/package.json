@@ -7,7 +7,8 @@
     "test": "node --test"
   },
   "files": [
-    "ccaMain.js"
+    "ccaMain.js",
+    "finalArchive.js"
   ],
   "keywords": [],
   "author": "",
