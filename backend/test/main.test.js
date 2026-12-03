@@ -5,6 +5,7 @@ const jwt = require("jsonwebtoken");
 const { v4: uuidv4 } = require("uuid");
 const EntityFactory = require("../modules/lambdaDerby/src/shared/EntityFactory.js");
 const { orgId, orgIz } = require("./integrationRun.js");
+const { fetchDistRecords } = require("./distHistory.js");
 const token = fs.readFileSync(path.resolve(__dirname, "token.txt"), "utf8");
 const testerEmail = jwt.decode(token).email;
 const testerEmailHash = new EntityFactory({}).getHashFromEmail(testerEmail);
@@ -14,11 +15,17 @@ function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitForRaceHistory(predicate, attempts = 10) {
+function getRaceHistory() {
+    return fetchDistRecords(
+        (params) => getData(`${CF}/getDist?${new URLSearchParams(params)}`),
+        { orgId, orgIz }
+    );
+}
+
+// The newest page is cached for a few seconds, so allow for that.
+async function waitForRaceHistory(predicate, attempts = 20) {
     for (let attempt = 0; attempt < attempts; attempt++) {
-        const data = await getData(
-            `${CF}/getRaceHistory?orgId=${orgId}&orgIz=${orgIz}&cache=${uuidv4()}`
-        );
+        const data = await getRaceHistory();
         const matchingRace = data.find(predicate);
         if (matchingRace) {
             return matchingRace;
@@ -171,12 +178,10 @@ test("postDdbQuery: ", () => {
 });
 
 test("getHistory: the data should be attributed to the tester", () => {
-    return getData(`${CF}/getRaceHistory?orgId=${orgId}&orgIz=${orgIz}`).then(
-        (data) => {
-            expect(data[0].byH).toBe(testerEmailHash);
-            expect(data[0].by).toBeUndefined();
-        }
-    );
+    return getRaceHistory().then((data) => {
+        expect(data[0].byH).toBe(testerEmailHash);
+        expect(data[0].by).toBeUndefined();
+    });
 });
 
 var timerSkAPhase = "";

@@ -17,6 +17,8 @@ class MqttCollector {
 
     recordMessage(receivedTopic, payload) {
         const rawPayload = payload.toString("utf8");
+        // The empty message that clears an event's retained envelope.
+        if (rawPayload === "") return;
         let record;
         try {
             const message = {
@@ -70,8 +72,11 @@ class MqttCollector {
         });
     }
 
+    /** The first message that is, or whose envelope carries, a match. */
     find(predicate) {
-        return this.messages.find((message) => predicate(message.payload));
+        return this.messages.find((message) =>
+            (message.payload.records ?? [message.payload]).some(predicate)
+        );
     }
 
     async waitForAll(expectations, timeoutMs = 3000) {

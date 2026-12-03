@@ -18,19 +18,11 @@ locals {
 
   distDdbList = split("/", var.DistDbArn)
   DistDbTable = element(local.distDdbList, length(local.distDdbList) - 1)
-  accountId   = data.aws_caller_identity.current.account_id
-  IotArn      = "arn:aws:iot:${var.AwsRegion}:${local.accountId}"
 
   zipFile = "${path.module}/src/package.zip"
 
 }
 
-
-data "aws_caller_identity" "current" {}
-
-data "aws_iot_endpoint" "mqtt" {
-  endpoint_type = "iot:Data-ATS"
-}
 
 resource "null_resource" "install_npm_deps" {
   provisioner "local-exec" {
@@ -82,13 +74,9 @@ resource "aws_lambda_function" "lambda" {
   publish     = true
   tags        = local.tags
 
-  # Capped at 1: this function is invoked via the DynamoDB Streams event
-  # source mapping (dynamo_stream_link in dynamo.tf), so a reservation of 1
-  # serializes stream-record processing region-wide (Lambda concurrency
-  # limits and reservations are scoped per region, not globally across the
-  # account) rather than letting multiple shards fan out into concurrent
-  # invocations.
-  reserved_concurrent_executions = 1
+  # Room for the writer's bounded storage retries. Not capped: sequence
+  # allocation is made safe by a conditional put, not by serialization.
+  timeout = 60
   environment {
     variables = {
       DistDbTable   = local.DistDbTable
@@ -98,7 +86,8 @@ resource "aws_lambda_function" "lambda" {
       AwsRegion     = var.AwsRegion
       DstBucket     = var.S3DistBucket
       DstBucketArn  = var.S3DistBucketArn
-      IotEndpoint   = data.aws_iot_endpoint.mqtt.endpoint_address
+      # Namespace of the DistributionWriteDropped embedded metric.
+      MetricNamespace = "SvelteDerby/${var.DeployEnvironment}"
     }
   }
 
@@ -108,16 +97,6 @@ resource "aws_lambda_function" "lambda" {
 *** Begin permissions mods 
 */
 data "aws_iam_policy_document" "dynamo_allow_doc" {
-  statement {
-    actions = [
-      "iot:Connect",
-      "iot:Publish",
-    ]
-    resources = [
-      "*"
-    ]
-  }
-
   statement {
     actions = [
       "logs:CreateLogGroup",
@@ -174,7 +153,4 @@ output "function_name" {
 }
 output "version" {
   value = aws_lambda_function.lambda.version
-}
-output "mqtt" {
-  value = data.aws_iot_endpoint.mqtt
 }

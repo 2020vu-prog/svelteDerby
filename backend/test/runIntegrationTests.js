@@ -71,7 +71,8 @@ async function validateMqttMessages(collector) {
                 message.name?.startsWith("derbyMain integration updated"),
         },
     ];
-    const missing = await collector.waitForAll(expectations);
+    // Two stream hops (writer, then publisher) precede each message.
+    const missing = await collector.waitForAll(expectations, 15000);
 
     if (collector.parseErrors.length > 0) {
         throw new Error(

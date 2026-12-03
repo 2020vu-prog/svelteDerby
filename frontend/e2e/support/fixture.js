@@ -1,4 +1,5 @@
 const { createApi, readIdToken } = require("./api");
+const { fetchDistRecords } = require("../../../backend/test/distHistory.js");
 
 const ORG_IZ = "Test";
 
@@ -6,7 +7,7 @@ const ORG_IZ = "Test";
  * Waits until the event's history, which is what the app loads when an event
  * is opened, satisfies the predicate. New records reach it asynchronously
  * (DerbyMain stream -> dynamoMain Lambda, batched for up to 2 seconds ->
- * DerbyDist table), so data written a moment ago can be missing from the
+ * DerbyDist table, then a few seconds of caching on the newest page), so data written a moment ago can be missing from the
  * first read. Waiting here, instead of retrying in the UI, keeps the flows
  * deterministic about what the app can see.
  */
@@ -14,7 +15,10 @@ async function waitForHistory(api, scope, description, predicate) {
     const deadline = Date.now() + 30000;
     let history = [];
     while (Date.now() < deadline) {
-        history = await api.get("/getRaceHistory", scope);
+        history = await fetchDistRecords(
+            (params) => api.get("/getDist", params),
+            scope
+        );
         if (predicate(history)) return history;
         await new Promise((resolve) => setTimeout(resolve, 500));
     }

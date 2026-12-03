@@ -1,8 +1,8 @@
-# Cache-alignment Lambda
+# Final-archive Lambda
 
-`sqsCcaMain` consumes cache-alignment requests from the FIFO
-`derby-cache-alignment` SQS queue. It consolidates distribution records into an
-S3 archive and removes the consolidated records from the distribution table.
+`sqsCcaMain` consumes requests from the FIFO `derby-cache-alignment` SQS queue
+and writes an event's final archive (`CCF`). The function, queue and file names
+date from the routine consolidation (`CCA`) it no longer performs.
 
 The Lambda runs on Node 22 and bundles the AWS SDK for JavaScript v3 clients it
 uses. It does not depend on an SDK supplied by the Lambda runtime.
@@ -16,45 +16,25 @@ these fields:
 {
   "orgId": "organization-id",
   "orgIz": "organization-path-segment",
-  "ccType": "CCA"
+  "ccType": "CCF"
 }
 ```
 
-`ccType` has two supported values:
-
-- `CCA` performs routine cache alignment. Requests for the same organization
-  are guarded by a 20-minute optimistic lock stored in the distribution table.
-- `CCF` performs final archive consolidation and bypasses the CCA lock.
-
-Other fields from the originating query object may be present but are not used
-directly by this Lambda. `orgIz` is the existing field name used for the S3 path;
-it is intentionally different from `orgId`.
+Any other `ccType` is logged and ignored. `orgIz` is the existing field name
+used for the S3 path; it is intentionally different from `orgId`.
 
 ## Processing flow
 
-For each SQS record, the handler:
+`finalArchive.js`:
 
-1. Parses the record body.
-2. Acquires or checks the DynamoDB CCA lock when `ccType` is `CCA`.
-3. Queries the distribution table for records whose partition key is `orgId`.
-4. Loads the previous archive referenced by any existing CCA record.
-5. Writes the combined records to S3.
-6. Writes a new CCA pointer record to the distribution table.
-7. Deletes the distribution records included in the new archive.
+1. Reads the legacy distribution partition and the newest archive an earlier
+   consolidation left behind (temporary, for events that predate v2).
+2. Reads the event's v2 envelopes, including any stored in S3.
+3. Compares them with the source table, retrying while records are in flight,
+   and copies anything still missing from the source.
+4. Writes `archive/{orgIz}/{orgId}/archive.json`.
 
-Routine archives are written to:
-
-```text
-archive/{orgIz}/{orgId}/{timestamp}.json
-```
-
-Final (`CCF`) archives overwrite:
-
-```text
-archive/{orgIz}/{orgId}/archive.json
-```
-
-The Terraform event-source mapping accepts batches of up to 10 SQS records.
+It writes nothing to DynamoDB.
 
 ## AWS resources and permissions
 
@@ -63,7 +43,7 @@ destination S3 bucket, AWS region, and managed-role permissions boundary. The
 Lambda role can:
 
 - Receive and delete messages from the cache-alignment queue.
-- Query, read, write, and batch-write the configured DynamoDB tables.
+- Query and read the configured DynamoDB tables.
 - Read and write objects in the destination S3 bucket.
 - Write CloudWatch Logs.
 
@@ -72,14 +52,9 @@ policy.
 
 ## Failure behavior
 
-The handler catches and logs failures separately for each SQS record but does
-not rethrow them or return partial batch failures. Lambda therefore considers
-the batch successful, and SQS will not retry a record solely because processing
-logged an error. This is existing behavior and should be considered when
-investigating missing or incomplete archives.
-
-Some batch-write failures are also converted to a processed count of zero
-rather than thrown.
+A failed final archive fails the invocation, so SQS redelivers the message until
+it leaves the queue's retention. The event-source mapping delivers one message
+at a time. An unreadable message is logged and dropped.
 
 ## Build and validation
 
@@ -109,6 +84,4 @@ npm test
 ```
 
 The tests use Node's built-in test runner and mock the AWS SDK v3 clients; they
-do not access an AWS account. The deployment workflow tests and packages this
-module in a dedicated Node 22 step. It then restores Node 18 and runs
-`make lambdaPkgsLegacy` for the older Lambda modules before planning Terraform.
+do not access an AWS account.

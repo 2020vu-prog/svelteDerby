@@ -14,13 +14,16 @@ module "sqsLambda" {
 resource "aws_lambda_event_source_mapping" "sqs_lambda_link" {
   event_source_arn = aws_sqs_queue.cacheAlignmentQueue.arn
   function_name    = module.sqsLambda.function_name
-  batch_size       = 10
+  # One at a time, so a failed final archive redelivers only itself.
+  batch_size = 1
 }
 resource "aws_sqs_queue" "cacheAlignmentQueue" {
   name_prefix               = "derby-cache-alignment"
   message_retention_seconds = 900
   receive_wait_time_seconds = 20
   fifo_queue                = true
+  # Longer than the consumer's timeout; allows a few retries within retention.
+  visibility_timeout_seconds = 180
 
   tags = {
     Environment = "derby"

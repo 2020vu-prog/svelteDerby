@@ -178,6 +178,26 @@ resource "aws_cloudwatch_metric_alarm" "dynamo_main_iterator_age" {
   ok_actions    = [aws_sns_topic.backend_alarms.arn]
 }
 
+# Envelopes the writer gave up on after its bounded retries. They consume no
+# sequence, so clients cannot detect the gap: any one is worth a look.
+resource "aws_cloudwatch_metric_alarm" "dynamo_main_dropped_writes" {
+  depends_on = [aws_sns_topic_policy.backend_alarms]
+
+  alarm_name          = "${local.alert_name_prefix}-dynamoMain-dropped-writes"
+  alarm_description   = "dynamoMain dropped distribution records. Check /aws/lambda/dynamoMain."
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  evaluation_periods  = 1
+  metric_name         = "DistributionWriteDropped"
+  namespace           = "SvelteDerby/${var.DeployEnvironment}"
+  period              = 60
+  statistic           = "Sum"
+  threshold           = 1
+  treat_missing_data  = "notBreaching"
+
+  alarm_actions = [aws_sns_topic.backend_alarms.arn]
+  ok_actions    = [aws_sns_topic.backend_alarms.arn]
+}
+
 resource "aws_cloudwatch_metric_alarm" "dist_publisher_iterator_age" {
   depends_on = [aws_sns_topic_policy.backend_alarms]
 

@@ -78,6 +78,9 @@ resource "aws_lambda_function" "lambda" {
   memory_size = 1024
   publish     = true
   tags        = local.tags
+  # The final archive reads a whole event and may wait about half a minute for
+  # records still in flight. Keep below the queue's visibility timeout.
+  timeout = 120
   environment {
     variables = {
       DistDbTable   = local.DistDbTable
@@ -120,11 +123,8 @@ data "aws_iam_policy_document" "sqs_allow_doc" {
       "dynamodb:GetRecords",
       "dynamodb:GetShardIterator",
       "dynamodb:Query",
-      "dynamodb:BatchWriteItem",
       "dynamodb:BatchGetItem",
       "dynamodb:GetItem",
-      "dynamodb:PutItem",
-      "dynamodb:UpdateItem",
       "s3:GetObject",
       "s3:PutObject",
       "s3:PutObjectAcl"

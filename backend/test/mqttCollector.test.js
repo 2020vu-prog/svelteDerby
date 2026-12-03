@@ -26,6 +26,28 @@ test("finds collected payloads and reports missing expectations", async () => {
     ]);
 });
 
+test("matches records inside an envelope and ignores empty messages", () => {
+    const logFilePath = path.join(
+        "/tmp",
+        `mqtt-collector-envelope-test-${process.pid}.jsonl`
+    );
+    const collector = new MqttCollector({ logFilePath });
+
+    try {
+        collector.recordMessage(
+            "derby/event/dist",
+            Buffer.from('{"sequence":1,"records":[{"SK":"01"},{"SK":"02"}]}')
+        );
+        collector.recordMessage("derby/event/dist", Buffer.from(""));
+
+        expect(collector.find((r) => r.SK === "02").index).toBe(0);
+        expect(collector.messages).toHaveLength(1);
+        expect(collector.parseErrors).toHaveLength(0);
+    } finally {
+        fs.rmSync(logFilePath, { force: true });
+    }
+});
+
 test("logs received messages in arrival order as JSON Lines", () => {
     const logFilePath = path.join(
         "/tmp",
