@@ -45,8 +45,12 @@ const archiveKey = ({ orgId, orgIz }) =>
 const recordKey = (record) => `${record.PK}\n${record.SK}`;
 
 /**
- * The legacy (pre-v2) distribution, oldest first: the partition's items and
- * the contents of its newest consolidated (CCA) object.
+ * The legacy (pre-v2) distribution, oldest first.
+ *
+ * Nothing consolidates (CCA) any more, but events consolidated before the
+ * cutover had those records deleted from the table: they survive only in the
+ * S3 object the newest CCA pointer item names.
+ *
  * Temporary: remove once the events that predate the cutover are archived.
  */
 const readLegacy = async (orgId, deps) => {

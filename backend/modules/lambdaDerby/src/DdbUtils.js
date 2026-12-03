@@ -310,8 +310,6 @@ class DdbUtils {
         if (!qsp) {
             qsp = {};
         }
-        var limit = parseInt(qsp.limit);
-
         var cacheMaxSeconds = 7277;
         if (!qsp.loMicros) {
             qsp.loMicros = "1";
@@ -320,10 +318,6 @@ class DdbUtils {
             qsp.hiMicros = new Date().getTime() * 1000 + "";
             cacheMaxSeconds = 7; // would prefer longer, pending resolution of mqtt issues.
         }
-        if (isNaN(limit) || limit > 25) {
-            limit = 25;
-        }
-
         var containsValues = {};
         containsValues[":dp"] = { S: qsp.orgId };
         containsValues[":loMicros"] = { N: qsp.loMicros };
@@ -345,13 +339,6 @@ class DdbUtils {
             log.debug("queryRaceHistory: ", data); // successful response
             log.debug("queryRaceHistory: " + JSON.stringify(data)); // successful response
             const rc = this.unmarshallResultsToArray(data);
-
-            if (cc > 0.5 || data.Count >= limit) {
-                log.debug("queryRaceHistory: requesting CCA: ", cc);
-                await this.requestCC(qsp, "CCA");
-            } else {
-                log.debug("queryRaceHistory: skipping CCA: ", cc);
-            }
 
             return [rc, cacheMaxSeconds];
         } catch (err) {
@@ -952,7 +939,7 @@ class DdbUtils {
         }
     }
 
-    async requestCC(qsp, ccType = "CCA") {
+    async requestCC(qsp, ccType) {
         qsp.ccType = ccType;
         var params = {
             MessageGroupId: "orgId:" + qsp.orgId,

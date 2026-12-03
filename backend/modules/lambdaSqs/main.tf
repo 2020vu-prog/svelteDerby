@@ -123,11 +123,8 @@ data "aws_iam_policy_document" "sqs_allow_doc" {
       "dynamodb:GetRecords",
       "dynamodb:GetShardIterator",
       "dynamodb:Query",
-      "dynamodb:BatchWriteItem",
       "dynamodb:BatchGetItem",
       "dynamodb:GetItem",
-      "dynamodb:PutItem",
-      "dynamodb:UpdateItem",
       "s3:GetObject",
       "s3:PutObject",
       "s3:PutObjectAcl"
