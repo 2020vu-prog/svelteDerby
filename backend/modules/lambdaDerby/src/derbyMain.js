@@ -1,5 +1,5 @@
 "use strict";
-const clientMinimumVersion = "1.1.24";
+const clientMinimumVersion = "3.0.0";
 const derbyMainVersion = "1.1.15";
 const { CognitoJwtVerifier } = require("aws-jwt-verify");
 const awsCognitoSettings = JSON.parse(process.env.AwsCognitoSettingsJson);
