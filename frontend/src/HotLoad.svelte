@@ -25,6 +25,7 @@
         developerMode,
         mp3Playing,
         mqttReconnectStats,
+        deliveryEnvelopeCount,
     } from "#src/stores.js";
     //import { mqtt } from "mqtt";
     import * as mqtt from "mqtt";
@@ -780,6 +781,7 @@
             }
             await flushPendingBulk(pendingBulk);
             applyHistToStore(hist);
+            deliveryEnvelopeCount.update((count) => count + 1);
         } finally {
             refreshInProgressMq = false;
         }
@@ -1153,6 +1155,7 @@
 
             // Live messages that arrive while loading are buffered.
             distSequencer.reset();
+            deliveryEnvelopeCount.set(0);
             const v2 = await loadV2History(refreshOrgId, refreshOrgIz);
             if (isStale()) {
                 log.debug(`${tag} discarding stale v2 response`);
