@@ -242,3 +242,58 @@ describe("DdbUtils ddbQueryDistPage", () => {
         );
     });
 });
+
+describe("DdbUtils ddbQueryOrgConfig open events", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const page = (items, LastEvaluatedKey) => ({
+        Items: items.map((item) => marshall(item)),
+        LastEvaluatedKey,
+    });
+    const orgPage = page([
+        { PK: "OrgConfig", SK: "alpha" },
+        { PK: "OrgConfig", SK: "beta" },
+    ]);
+    const event = (SK, extra) => ({ PK: "EventConfig", SK, ...extra });
+
+    test("summarizes open events across all pages", async () => {
+        const ddbUtils = buildDdbUtils();
+        const key = marshall({ PK: "EventConfig", SK: "alpha:2" });
+        ddbUtils.ddbClient.send
+            .mockResolvedValueOnce(orgPage)
+            .mockResolvedValueOnce(
+                page(
+                    [
+                        event("alpha:1", { name: "Open", TTL: now + 7200 }),
+                        event("alpha:2", { TTL: now + 1800 }),
+                        event("alpha:3", { TTL: now + 7200, archived: "true" }),
+                    ],
+                    key
+                )
+            )
+            .mockResolvedValueOnce(page([event("beta:1", { name: "No TTL" })]));
+
+        const orgs = await ddbUtils.ddbQueryOrgConfig();
+
+        expect(orgs.alpha.openEvents).toEqual([
+            { name: "Open", freezesAt: now + 3600 },
+        ]);
+        expect(orgs.beta.openEvents).toEqual([
+            { name: "No TTL", freezesAt: null },
+        ]);
+        expect(ddbUtils.ddbClient.send.mock.calls[2][0].input).toMatchObject({
+            ExclusiveStartKey: key,
+        });
+    });
+
+    test("still lists organizations when the event query fails", async () => {
+        const ddbUtils = buildDdbUtils();
+        ddbUtils.ddbClient.send
+            .mockResolvedValueOnce(orgPage)
+            .mockRejectedValueOnce(new Error("throttled"));
+
+        const orgs = await ddbUtils.ddbQueryOrgConfig();
+
+        expect(Object.keys(orgs)).toEqual(["alpha", "beta"]);
+        expect(orgs.alpha.openEvents).toBeUndefined();
+    });
+});

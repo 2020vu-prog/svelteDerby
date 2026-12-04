@@ -458,11 +458,55 @@ class DdbUtils {
         try {
             var data = await this.ddbClient.send(new QueryCommand(params));
             log.debug("ddbQueryOrgConfig: ", data); // successful response
-            return this.unmarshallResultsToObject(data, "SK");
+            const orgs = this.unmarshallResultsToObject(data, "SK");
+            await this.addOpenEvents(orgs);
+            return orgs;
         } catch (err) {
             log.debug("ddbQueryOrgConfig failed: ", err, err.stack); // an error occurred
         }
         return { error: "Query OrgFailed" };
+    }
+    // Sets `openEvents` on each organization that has any. An event is open
+    // until it is archived or freezes, an hour before its TTL (see
+    // EventConfig.checkIfFrozenOrArchived). Best effort: the organization list
+    // is still served if this query fails.
+    async addOpenEvents(orgs) {
+        const nowSeconds = Math.floor(Date.now() / 1000);
+        const openByOrg = {};
+        let startKey;
+        try {
+            // Every organization's events, archived ones included, share one
+            // partition, so follow all pages.
+            do {
+                const data = await this.ddbClient.send(
+                    new QueryCommand({
+                        TableName: process.env.DynamoDbTable,
+                        KeyConditionExpression: "PK = :pk",
+                        ExpressionAttributeValues: {
+                            ":pk": { S: "EventConfig" },
+                        },
+                        ExclusiveStartKey: startKey,
+                    })
+                );
+                for (const event of this.unmarshallResults(data)) {
+                    const freezesAt = event.TTL ? event.TTL - 3600 : null;
+                    if (event.archived === "true") continue;
+                    if (freezesAt !== null && freezesAt < nowSeconds) continue;
+                    const orgIz = event.orgIz || event.SK.split(":")[0];
+                    (openByOrg[orgIz] ||= []).push({
+                        name: event.name || "",
+                        freezesAt,
+                    });
+                }
+                startKey = data.LastEvaluatedKey;
+            } while (startKey);
+        } catch (err) {
+            log.error("addOpenEvents failed: ", err);
+            return;
+        }
+        for (const [orgIz, openEvents] of Object.entries(openByOrg)) {
+            if (orgs[orgIz]) orgs[orgIz].openEvents = openEvents;
+        }
     }
     /*
      ** Lookup RP by exact PK/SK
