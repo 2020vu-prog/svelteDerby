@@ -25,6 +25,7 @@
         developerMode,
         mp3Playing,
         mqttReconnectStats,
+        deliveryEnvelopeCount,
     } from "#src/stores.js";
     //import { mqtt } from "mqtt";
     import * as mqtt from "mqtt";
@@ -780,6 +781,7 @@
             }
             await flushPendingBulk(pendingBulk);
             applyHistToStore(hist);
+            deliveryEnvelopeCount.update((count) => count + 1);
         } finally {
             refreshInProgressMq = false;
         }
@@ -1139,6 +1141,8 @@
         const refreshOrgIz = $raceConfig.orgIz;
         let staleResponse = false;
 
+        // Before branching: an archived event applies no envelopes.
+        deliveryEnvelopeCount.set(0);
         if ($raceConfig.archived === "true") {
             await loadArchivedData();
         } else {

@@ -16,6 +16,9 @@ import {
     freshCognitoUser,
 } from "#src/utils/cognitoAuth.js";
 
+// Envelopes successfully applied for the currently loaded event.
+export const deliveryEnvelopeCount = writable(0);
+
 function parseBool(val) {
     return val === true || val === "true";
 }

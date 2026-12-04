@@ -3,6 +3,7 @@
 
     import {
         doRefreshBlocks,
+        deliveryEnvelopeCount,
         theme,
         showBottomNav,
         developerMode,
@@ -215,6 +216,7 @@
         <div class="singularSettingDiv">
             <h4>DB Count</h4>
             <h6>This event contains {histCountFromDexie} database updates.</h6>
+            <h6>Delivery used {$deliveryEnvelopeCount} envelopes.</h6>
         </div>
         <hr />
     {/if}
