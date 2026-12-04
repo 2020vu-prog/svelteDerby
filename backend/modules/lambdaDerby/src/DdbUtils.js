@@ -15,6 +15,8 @@ const { SendMessageCommand } = require("@aws-sdk/client-sqs");
 const { marshall, unmarshall } = require("@aws-sdk/util-dynamodb");
 const skipDeleteFilter = "attribute_not_exists(del) ";
 var configMap = {};
+// One entry per open event, expiring when the event freezes.
+const OPEN_EVENT_PK = "OpenEvent";
 
 class DdbUtils {
     ddbClient = null;
@@ -466,46 +468,42 @@ class DdbUtils {
         }
         return { error: "Query OrgFailed" };
     }
-    // Sets `openEvents` on each organization that has any. An event is open
-    // until it is archived or freezes, an hour before its TTL (see
-    // EventConfig.checkIfFrozenOrArchived). Best effort: the organization list
-    // is still served if this query fails.
+    // An event is open until it freezes, an hour before its TTL (see
+    // EventConfig.checkIfFrozenOrArchived), so its entry expires then.
+    // Written without the EntityFactory, whose request context would replace
+    // the TTL and add an orgId, which sends a record to event clients.
+    async putOpenEvent({ orgIz, orgId, name, TTL }) {
+        const freezesAt = TTL - 3600;
+        if (!(freezesAt > Date.now() / 1000)) return;
+        await this.ddbPut({
+            PK: OPEN_EVENT_PK,
+            SK: `${orgIz}:${orgId}`,
+            name: name || "",
+            TTL: freezesAt,
+        });
+    }
+    // Sets `openEvents` on each organization that has any. DynamoDB can delete
+    // expired entries late, so clients check `freezesAt`. Best effort: the
+    // organization list is still served if this query fails.
     async addOpenEvents(orgs) {
-        const nowSeconds = Math.floor(Date.now() / 1000);
-        const openByOrg = {};
-        let startKey;
         try {
-            // Every organization's events, archived ones included, share one
-            // partition, so follow all pages.
-            do {
-                const data = await this.ddbClient.send(
-                    new QueryCommand({
-                        TableName: process.env.DynamoDbTable,
-                        KeyConditionExpression: "PK = :pk",
-                        ExpressionAttributeValues: {
-                            ":pk": { S: "EventConfig" },
-                        },
-                        ExclusiveStartKey: startKey,
-                    })
-                );
-                for (const event of this.unmarshallResults(data)) {
-                    const freezesAt = event.TTL ? event.TTL - 3600 : null;
-                    if (event.archived === "true") continue;
-                    if (freezesAt !== null && freezesAt < nowSeconds) continue;
-                    const orgIz = event.orgIz || event.SK.split(":")[0];
-                    (openByOrg[orgIz] ||= []).push({
-                        name: event.name || "",
-                        freezesAt,
-                    });
+            const data = await this.ddbClient.send(
+                new QueryCommand({
+                    TableName: process.env.DynamoDbTable,
+                    KeyConditionExpression: "PK = :pk",
+                    ExpressionAttributeValues: {
+                        ":pk": { S: OPEN_EVENT_PK },
+                    },
+                })
+            );
+            for (const { SK, name, TTL } of this.unmarshallResults(data)) {
+                const org = orgs[SK.split(":")[0]];
+                if (org) {
+                    (org.openEvents ||= []).push({ name, freezesAt: TTL });
                 }
-                startKey = data.LastEvaluatedKey;
-            } while (startKey);
+            }
         } catch (err) {
             log.error("addOpenEvents failed: ", err);
-            return;
-        }
-        for (const [orgIz, openEvents] of Object.entries(openByOrg)) {
-            if (orgs[orgIz]) orgs[orgIz].openEvents = openEvents;
         }
     }
     /*

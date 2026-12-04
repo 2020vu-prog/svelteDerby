@@ -32,6 +32,7 @@ function build(overrides = {}) {
         getEventConfigByIds: jest.fn(async () => null),
         addSingle: jest.fn(async (json) => ({ status: "ok", entity: json })),
         flushEventCache: jest.fn(),
+        putOpenEvent: jest.fn(async () => {}),
         ...overrides,
     };
     const requestContext = {
@@ -179,6 +180,17 @@ describe("addEventConfig", () => {
         jest.useFakeTimers().setSystemTime(new Date("2026-10-03T12:00:00Z"));
     });
     afterEach(() => jest.useRealTimers());
+
+    test("records the new event as open", async () => {
+        const { service, ddbUtils } = build();
+
+        await service.addEventConfig(event(newEvent));
+
+        const nowSeconds = Date.parse("2026-10-03T12:00:00Z") / 1000;
+        expect(ddbUtils.putOpenEvent).toHaveBeenCalledWith(
+            expect.objectContaining({ ...newEvent, TTL: nowSeconds + 600 })
+        );
+    });
 
     test("saves the event with the org's paUri and a ttl from its default", async () => {
         const { service, ddbUtils, requestContext, entityFactory } = build();

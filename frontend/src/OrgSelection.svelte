@@ -34,11 +34,12 @@
         log.debug("bound orgMap: ", orgMap);
     }
 
-    // The response is cached, so drop events that have frozen since.
+    // Drop events that have frozen: the response is cached, and expired
+    // entries can be deleted late.
     function getOpenEvents(org) {
         const nowSeconds = Date.now() / 1000;
         return (org?.openEvents || []).filter(
-            ({ freezesAt }) => freezesAt === null || freezesAt >= nowSeconds
+            ({ freezesAt }) => freezesAt >= nowSeconds
         );
     }
 
