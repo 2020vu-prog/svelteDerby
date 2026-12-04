@@ -1141,6 +1141,8 @@
         const refreshOrgIz = $raceConfig.orgIz;
         let staleResponse = false;
 
+        // Before branching: an archived event applies no envelopes.
+        deliveryEnvelopeCount.set(0);
         if ($raceConfig.archived === "true") {
             await loadArchivedData();
         } else {
@@ -1155,7 +1157,6 @@
 
             // Live messages that arrive while loading are buffered.
             distSequencer.reset();
-            deliveryEnvelopeCount.set(0);
             const v2 = await loadV2History(refreshOrgId, refreshOrgIz);
             if (isStale()) {
                 log.debug(`${tag} discarding stale v2 response`);
