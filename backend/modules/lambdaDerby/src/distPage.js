@@ -201,8 +201,21 @@ function isImmutableDistPage(body) {
     return Boolean(last) && last.sequence === body.toSequence;
 }
 
-function distCacheControl(body, { archivedEmpty = false } = {}) {
-    if (archivedEmpty) return `public, max-age=${ARCHIVED_MAX_AGE_SECONDS}`;
+/**
+ * True when envelopes the request should have returned are gone: nothing came
+ * back, or the sequences do not run on from where the Query started. Sequences
+ * are contiguous as written, so for an archived event a hole means expiry.
+ */
+function hasExpiredEnvelopes(request, envelopes) {
+    if (envelopes.length === 0) return true;
+    const first = request.startKey
+        ? Number(request.startKey.DS.N) + 1
+        : request.fromSequence;
+    return envelopes.some((envelope, i) => envelope.sequence !== first + i);
+}
+
+function distCacheControl(body, { archivedExpired = false } = {}) {
+    if (archivedExpired) return `public, max-age=${ARCHIVED_MAX_AGE_SECONDS}`;
     if (isImmutableDistPage(body)) {
         return `public, max-age=${IMMUTABLE_MAX_AGE_SECONDS}, immutable`;
     }
@@ -221,5 +234,6 @@ module.exports = {
     toEnvelope,
     buildDistPageBody,
     isImmutableDistPage,
+    hasExpiredEnvelopes,
     distCacheControl,
 };

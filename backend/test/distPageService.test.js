@@ -81,6 +81,40 @@ describe("DistPageService.getPage", () => {
         expect(r.cacheControl).toMatch(/max-age=60$/);
     });
 
+    const archived = { config: { archived: "true" } };
+
+    test.each([
+        ["only the final envelope survives", [item(25)]],
+        ["an envelope inside the page is gone", [item(1), item(3)]],
+        ["the survivor ends the page", [item(32)]],
+    ])("an archived event reports archived when %s", async (_, found) => {
+        const { service } = build({ items: found });
+        const r = await service.getPage(qsp(), archived);
+        expect(r.body.archived).toBe(true);
+        expect(r.cacheControl).toBe("public, max-age=60");
+    });
+
+    test("an archived event with all its envelopes is served normally", async () => {
+        const { service } = build({ items: items(33, 40) });
+        const r = await service.getPage(qsp({ pageIndex: "1" }), archived);
+        expect(r.body.archived).toBeUndefined();
+    });
+
+    test("a continuation is checked from where the token left off", async () => {
+        const { service } = build({ items: items(11, 12) });
+        const continuationToken = Buffer.from(
+            JSON.stringify({ DP: { S: "v2#Test.1" }, DS: { N: "10" } })
+        ).toString("base64url");
+        const r = await service.getPage(qsp({ continuationToken }), archived);
+        expect(r.body.archived).toBeUndefined();
+    });
+
+    test("a gap in a live event is not marked archived", async () => {
+        const { service } = build({ items: [item(25)] });
+        const r = await service.getPage(qsp(), { config: {} });
+        expect(r.body.archived).toBeUndefined();
+    });
+
     test("an empty page of a live event is not marked archived", async () => {
         const { service } = build({ items: [] });
         const r = await service.getPage(qsp(), { config: {} });

@@ -5,6 +5,7 @@ const {
     parseDistPageRequest,
     buildDistPageBody,
     distCacheControl,
+    hasExpiredEnvelopes,
 } = require("./distPage.js");
 
 /**
@@ -55,16 +56,17 @@ class DistPageService {
             page.lastEvaluatedKey
         );
         // An archived event whose envelopes have expired loads from
-        // archive.json instead.
-        const archivedEmpty =
-            body.envelopes.length === 0 &&
-            Boolean(context && context.config && context.config.archived);
-        if (archivedEmpty) {
+        // archive.json instead. Some may outlive the rest: the envelope that
+        // archiving writes takes the config's extended TTL.
+        const archivedExpired =
+            Boolean(context && context.config && context.config.archived) &&
+            hasExpiredEnvelopes(request, body.envelopes);
+        if (archivedExpired) {
             body.archived = true;
         }
         return {
             body,
-            cacheControl: distCacheControl(body, { archivedEmpty }),
+            cacheControl: distCacheControl(body, { archivedExpired }),
         };
     }
 }
