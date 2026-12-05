@@ -199,7 +199,7 @@ describe("response body and cache classification", () => {
     });
     test("an archived, empty page gets the archived max-age", () => {
         const body = buildDistPageBody(request, [], undefined);
-        expect(distCacheControl(body, { archivedEmpty: true })).toBe(
+        expect(distCacheControl(body, { archivedExpired: true })).toBe(
             `public, max-age=${ARCHIVED_MAX_AGE_SECONDS}`
         );
     });
