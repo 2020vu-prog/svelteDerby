@@ -83,6 +83,15 @@ class EventConfigService {
 
         this.ddbUtils.flushEventCache(); //TODO: flush event cache in other instances of lambda...
         const eventConfigResult = await this.ddbUtils.addSingle(eventConfig);
+        // Carries a new name to the open-event entry.
+        if (eventConfig.archived !== "true") {
+            await this.ddbUtils.putOpenEvent({
+                orgIz: json.orgIz,
+                orgId: json.orgId,
+                name: eventConfig.name,
+                TTL: eventConfig.TTL,
+            });
+        }
         const userDisplayNameResult =
             await this.orgUserService.refreshUserDisplayNamesFromOrgPerm({
                 orgIz: eventConfig.orgIz || json.orgIz,
@@ -133,6 +142,7 @@ class EventConfigService {
             });
         this.requestContext.setEntityFactory(eventConfigEntityFactory);
         const eventRC = await this.ddbUtils.addSingle(json);
+        await this.ddbUtils.putOpenEvent(json);
         await this.logUtils.persistLogMessage({
             orgId: json.orgId,
             message: `Added event: ${json.name || json.orgId}`,

@@ -242,3 +242,76 @@ describe("DdbUtils ddbQueryDistPage", () => {
         );
     });
 });
+
+describe("DdbUtils open events", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const page = (items) => ({ Items: items.map((item) => marshall(item)) });
+    const orgPage = page([
+        { PK: "OrgConfig", SK: "alpha" },
+        { PK: "OrgConfig", SK: "beta" },
+    ]);
+
+    test("writes an entry that expires when the event freezes", async () => {
+        const ddbUtils = buildDdbUtils();
+        ddbUtils.ddbPut = jest.fn();
+
+        await ddbUtils.putOpenEvent({
+            orgIz: "alpha",
+            orgId: "alpha.1",
+            name: "Spring",
+            TTL: now + 7200,
+        });
+
+        expect(ddbUtils.ddbPut).toHaveBeenCalledWith({
+            PK: "OpenEvent",
+            SK: "alpha:alpha.1",
+            name: "Spring",
+            TTL: now + 3600,
+        });
+    });
+
+    test("writes no entry for an event that has already frozen", async () => {
+        const ddbUtils = buildDdbUtils();
+        ddbUtils.ddbPut = jest.fn();
+
+        await ddbUtils.putOpenEvent({ orgIz: "alpha", TTL: now + 1800 });
+        await ddbUtils.putOpenEvent({ orgIz: "alpha" });
+
+        expect(ddbUtils.ddbPut).not.toHaveBeenCalled();
+    });
+
+    test("adds entries to their organizations", async () => {
+        const ddbUtils = buildDdbUtils();
+        ddbUtils.ddbClient.send
+            .mockResolvedValueOnce(orgPage)
+            .mockResolvedValueOnce(
+                page([
+                    {
+                        PK: "OpenEvent",
+                        SK: "alpha:alpha.1",
+                        name: "A",
+                        TTL: now,
+                    },
+                    { PK: "OpenEvent", SK: "gone:gone.1", name: "G", TTL: now },
+                ])
+            );
+
+        const orgs = await ddbUtils.ddbQueryOrgConfig();
+
+        expect(orgs.alpha.openEvents).toEqual([{ name: "A", freezesAt: now }]);
+        expect(orgs.beta.openEvents).toBeUndefined();
+        expect(orgs.gone).toBeUndefined();
+    });
+
+    test("still lists organizations when the entry query fails", async () => {
+        const ddbUtils = buildDdbUtils();
+        ddbUtils.ddbClient.send
+            .mockResolvedValueOnce(orgPage)
+            .mockRejectedValueOnce(new Error("throttled"));
+
+        const orgs = await ddbUtils.ddbQueryOrgConfig();
+
+        expect(Object.keys(orgs)).toEqual(["alpha", "beta"]);
+        expect(orgs.alpha.openEvents).toBeUndefined();
+    });
+});

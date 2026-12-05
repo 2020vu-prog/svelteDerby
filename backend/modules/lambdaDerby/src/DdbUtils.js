@@ -15,6 +15,8 @@ const { SendMessageCommand } = require("@aws-sdk/client-sqs");
 const { marshall, unmarshall } = require("@aws-sdk/util-dynamodb");
 const skipDeleteFilter = "attribute_not_exists(del) ";
 var configMap = {};
+// One entry per open event, expiring when the event freezes.
+const OPEN_EVENT_PK = "OpenEvent";
 
 class DdbUtils {
     ddbClient = null;
@@ -458,11 +460,51 @@ class DdbUtils {
         try {
             var data = await this.ddbClient.send(new QueryCommand(params));
             log.debug("ddbQueryOrgConfig: ", data); // successful response
-            return this.unmarshallResultsToObject(data, "SK");
+            const orgs = this.unmarshallResultsToObject(data, "SK");
+            await this.addOpenEvents(orgs);
+            return orgs;
         } catch (err) {
             log.debug("ddbQueryOrgConfig failed: ", err, err.stack); // an error occurred
         }
         return { error: "Query OrgFailed" };
+    }
+    // An event is open until it freezes, an hour before its TTL (see
+    // EventConfig.checkIfFrozenOrArchived), so its entry expires then.
+    // Written without the EntityFactory, whose request context would replace
+    // the TTL and add an orgId, which sends a record to event clients.
+    async putOpenEvent({ orgIz, orgId, name, TTL }) {
+        const freezesAt = TTL - 3600;
+        if (!(freezesAt > Date.now() / 1000)) return;
+        await this.ddbPut({
+            PK: OPEN_EVENT_PK,
+            SK: `${orgIz}:${orgId}`,
+            name: name || "",
+            TTL: freezesAt,
+        });
+    }
+    // Sets `openEvents` on each organization that has any. DynamoDB can delete
+    // expired entries late, so clients check `freezesAt`. Best effort: the
+    // organization list is still served if this query fails.
+    async addOpenEvents(orgs) {
+        try {
+            const data = await this.ddbClient.send(
+                new QueryCommand({
+                    TableName: process.env.DynamoDbTable,
+                    KeyConditionExpression: "PK = :pk",
+                    ExpressionAttributeValues: {
+                        ":pk": { S: OPEN_EVENT_PK },
+                    },
+                })
+            );
+            for (const { SK, name, TTL } of this.unmarshallResults(data)) {
+                const org = orgs[SK.split(":")[0]];
+                if (org) {
+                    (org.openEvents ||= []).push({ name, freezesAt: TTL });
+                }
+            }
+        } catch (err) {
+            log.error("addOpenEvents failed: ", err);
+        }
     }
     /*
      ** Lookup RP by exact PK/SK
