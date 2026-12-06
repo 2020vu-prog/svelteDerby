@@ -9,12 +9,16 @@
 #   - Lambda "Errors" alarms: the same error-like pattern monitoring.tf uses,
 #     in /aws/lambda/<FunctionName>.
 # Other alarms (iterator age, SQS) have no log source; they are only listed.
+# Logs are searched in a short window ending just after each ALARM transition,
+# because the alarm evaluates one-minute periods.
 set -euo pipefail
 
 hours=24
 prefix=svelte-derby-
 maxEvents=20
 all=false
+transitions=5
+context=5
 
 usage() {
   cat >&2 <<EOF
@@ -22,6 +26,8 @@ Usage: $0 [--hours N] [--prefix PREFIX] [--max N] [--all]
   --hours N      lookback window in hours (default $hours)
   --prefix P     alarm name prefix (default $prefix)
   --max N        most log events shown per alarm (default $maxEvents)
+  --transitions N  newest ALARM transitions searched per alarm (default $transitions)
+  --context N    minutes of logs searched before each transition (default $context)
   --all          also scan alarms that did not enter ALARM in the window
 EOF
   exit 2
@@ -34,6 +40,8 @@ while [[ $# -gt 0 ]]; do
     --hours) [[ $# -ge 2 ]] && isNumber "$2" || usage; hours=$2; shift 2 ;;
     --prefix) [[ $# -ge 2 ]] || usage; prefix=$2; shift 2 ;;
     --max) [[ $# -ge 2 ]] && isNumber "$2" || usage; maxEvents=$2; shift 2 ;;
+    --transitions) [[ $# -ge 2 ]] && isNumber "$2" || usage; transitions=$2; shift 2 ;;
+    --context) [[ $# -ge 2 ]] && isNumber "$2" || usage; context=$2; shift 2 ;;
     --all) all=true; shift ;;
     *) usage ;;
   esac
@@ -60,27 +68,56 @@ startIso=$(date -u -d "@$startSec" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
 alarms=$(aws cloudwatch describe-alarms \
   --alarm-name-prefix "$prefix" --alarm-types MetricAlarm --output json)
 
-# Alarm names that transitioned to ALARM in the window.
+# name, time, summary, epoch seconds; newest first within each alarm.
 triggered=$(aws cloudwatch describe-alarm-history \
   --history-item-type StateUpdate --start-date "$startIso" --output json |
-  jq -r '.AlarmHistoryItems[]
+  jq -r --arg p "$prefix" '.AlarmHistoryItems[]
          | select(.AlarmName | startswith($p))
          | select(.HistorySummary | test("to ALARM"))
-         | [.AlarmName, .Timestamp, .HistorySummary] | @tsv' --arg p "$prefix" |
-  sort -k1,1 -k2,2r)
+         | [.AlarmName, .Timestamp, .HistorySummary,
+            (.Timestamp | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z")
+             | fromdateiso8601)] | @tsv' |
+  sort -t$'\t' -k1,1 -k4,4nr)
 
 if [[ -z $triggered && $all != true ]]; then
   echo "No alarms with $prefix* entered ALARM in the last ${hours}h." >&2
   exit 0
 fi
 
-echo "Alarm transitions to ALARM since $startIso:"
-if [[ -n $triggered ]]; then
-  cut -f1,2 <<<"$triggered" | sed 's/^/  /'
-else
-  echo "  (none)"
-fi
-echo
+isoOf() {
+  date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
+    date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ
+}
+
+# searchLogs GROUP PATTERN START_MS END_MS: prints matches, or says why none.
+searchLogs() {
+  local group=$1 pattern=$2 from=$3 to=$4 events count any
+  events=$(aws logs filter-log-events --log-group-name "$group" \
+    --start-time "$from" --end-time "$to" --filter-pattern "$pattern" \
+    --max-items "$maxEvents" --output json 2>&1) || {
+    echo "    Could not read the log group: $events" >&2
+    return 0
+  }
+  count=$(jq '.events | length' <<<"$events")
+  if [[ $count -gt 0 ]]; then
+    jq -r '.events[]
+           | "    \(.timestamp / 1000 | floor | todate)  [\(.logStreamName | split("/") | last)]  \(.message | rtrimstr("\n") | gsub("\n"; " ") | .[0:600])"' <<<"$events"
+    return 0
+  fi
+  # Nothing matched: show whether the group has any events in this window.
+  any=$(aws logs filter-log-events --log-group-name "$group" \
+    --start-time "$from" --end-time "$to" --max-items 3 --output json 2>&1) || {
+    echo "    No match, and an unfiltered read failed: $any" >&2
+    return 0
+  }
+  if [[ $(jq '.events | length' <<<"$any") -eq 0 ]]; then
+    echo "    No log events at all in this window (logs expired, or a different log group/region?)."
+  else
+    echo "    Nothing matched the pattern, but the group has events here. Sample:"
+    jq -r '.events[]
+           | "      \(.timestamp / 1000 | floor | todate)  \(.message | rtrimstr("\n") | gsub("\n"; " ") | .[0:300])"' <<<"$any"
+  fi
+}
 
 if [[ $all == true ]]; then
   names=$(jq -r '.MetricAlarms[].AlarmName' <<<"$alarms" | sort -u)
@@ -98,7 +135,11 @@ while IFS= read -r name; do
   fi
   namespace=$(jq -r '.Namespace' <<<"$alarm")
   metric=$(jq -r '.MetricName' <<<"$alarm")
+  rows=$(awk -F'\t' -v n="$name" '$1 == n' <<<"$triggered")
+  total=0
+  [[ -z $rows ]] || total=$(wc -l <<<"$rows" | tr -d ' ')
   echo "== $name  [$namespace/$metric]"
+  echo "  Entered ALARM $total time(s) since $startIso"
 
   logGroup=
   pattern=
@@ -121,27 +162,23 @@ while IFS= read -r name; do
     echo
     continue
   fi
-  echo "  Log group: $logGroup"
+  retention=$(aws logs describe-log-groups --log-group-name-prefix "$logGroup" \
+    --output json | jq -r --arg g "$logGroup" \
+    '.logGroups[] | select(.logGroupName == $g) | .retentionInDays // "never expires"')
+  echo "  Log group: $logGroup (retention: ${retention:-group not found})"
   echo "  Pattern:   $pattern"
 
-  # --max-items stops paging early; the CLI would otherwise fetch every page.
-  events=$(aws logs filter-log-events \
-    --log-group-name "$logGroup" \
-    --start-time "$startMs" --end-time "$endMs" \
-    --filter-pattern "$pattern" \
-    --max-items "$maxEvents" --output json 2>&1) || {
-    echo "  Could not read the log group: $events" >&2
-    echo
-    continue
-  }
-
-  count=$(jq '.events | length' <<<"$events")
-  if [[ $count -eq 0 ]]; then
-    echo "  No matching log events in the window."
+  if [[ -z $rows ]]; then
+    echo "  Whole window:"
+    searchLogs "$logGroup" "$pattern" "$startMs" "$endMs"
   else
-    echo "  First $count matching events (oldest first):"
-    jq -r '.events[]
-           | "  \(.timestamp / 1000 | floor | todate)  [\(.logStreamName | split("/") | last)]  \(.message | rtrimstr("\n") | gsub("\n"; " ") | .[0:400])"' <<<"$events"
+    [[ $total -le $transitions ]] || echo "  Showing the newest $transitions."
+    while IFS=$'\t' read -r _ ts _ epoch; do
+      from=$(((epoch - context * 60) * 1000))
+      to=$(((epoch + 60) * 1000))
+      echo "  ALARM at $(isoOf "$epoch") (searched ${context}m before to 1m after; $ts):"
+      searchLogs "$logGroup" "$pattern" "$from" "$to"
+    done < <(head -n "$transitions" <<<"$rows")
   fi
   echo
 done <<<"$names"
