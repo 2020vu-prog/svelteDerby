@@ -478,6 +478,7 @@ class DdbUtils {
         await this.ddbPut({
             PK: OPEN_EVENT_PK,
             SK: `${orgIz}:${orgId}`,
+            orgIz,
             name: name || "",
             TTL: freezesAt,
         });
@@ -496,10 +497,20 @@ class DdbUtils {
                     },
                 })
             );
-            for (const { SK, name, TTL } of this.unmarshallResults(data)) {
-                const org = orgs[SK.split(":")[0]];
-                if (org) {
-                    (org.openEvents ||= []).push({ name, freezesAt: TTL });
+            for (const entry of this.unmarshallResults(data)) {
+                // Organization and event ids can contain colons ("IL:CHI2"),
+                // so the key can't be split. Entries written before `orgIz`
+                // was stored match on the longest organization prefix.
+                const orgIz =
+                    entry.orgIz ||
+                    Object.keys(orgs)
+                        .filter((key) => entry.SK.startsWith(`${key}:`))
+                        .sort((a, b) => b.length - a.length)[0];
+                if (orgs[orgIz]) {
+                    (orgs[orgIz].openEvents ||= []).push({
+                        name: entry.name,
+                        freezesAt: entry.TTL,
+                    });
                 }
             }
         } catch (err) {
