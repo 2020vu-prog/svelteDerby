@@ -732,7 +732,16 @@
         const response = await $axios.get(url);
         return response.data;
     }
-    const distPageLoader = createDistPageLoader({ getPage: getDistPage });
+    const distPageLoader = createDistPageLoader({
+        getPage: getDistPage,
+        // A replay or gap fill found the event archived: its envelopes have
+        // expired. Reload (which loads the archive) once the replay returns;
+        // the reload resets the sequencer, so it must not run inside it.
+        onArchived: () => {
+            const generation = configChangeGeneration;
+            setTimeout(() => refreshAfterCurrent(generation), 0);
+        },
+    });
     const distSequencer = createDistSequencer({
         applyEnvelope: applyDistEnvelope,
         fetchEnvelopes: (from, through) =>

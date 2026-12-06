@@ -505,4 +505,26 @@ describe("createDistPageLoader.fetchEnvelopes", () => {
         ]);
         expect(server.calls.map((c) => c.pageIndex).sort()).toEqual([0, 1, 2]);
     });
+
+    it("reports an archived event through onArchived", async () => {
+        const onArchived = vi.fn();
+        const loader = createDistPageLoader({
+            getPage: async () => ({ envelopes: [], archived: true }),
+            pageSize: 4,
+            onArchived,
+        });
+        expect(await loader.fetchEnvelopes(5, 6)).toEqual([]);
+        expect(onArchived).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not call onArchived for a live event", async () => {
+        const onArchived = vi.fn();
+        const loader = createDistPageLoader({
+            getPage: fakeServer(8).getPage,
+            pageSize: 4,
+            onArchived,
+        });
+        await loader.fetchEnvelopes(1, 8);
+        expect(onArchived).not.toHaveBeenCalled();
+    });
 });
