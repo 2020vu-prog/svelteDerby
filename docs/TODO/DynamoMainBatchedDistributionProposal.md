@@ -247,7 +247,7 @@ A new route, `GET /getDist?orgId=...&orgIz=...&pageIndex=INDEX&pageSize=SIZE[&th
 - sets `Cache-Control` per response by the rules under First load, CloudFront caching and CCF final archives: immutable for a complete or size-limited page, a few seconds for the tail. No response is `no-store`;
 - when the page's range has expired because the event is archived, reports that the event is archived (short `max-age`), and the client loads `archive.json`.
 
-On an MQTT reconnect the client does not reload history: resubscribing delivers the retained head, and the client handles it as described under Retained head message, replaying any missing envelopes. It falls back to a full page load only when the replay API reports an archived event or the gap is larger than a configured size.
+On an MQTT reconnect the client does not reload history: resubscribing delivers the retained head, and the client handles it as described under Retained head message, replaying any missing envelopes. It falls back to a full page load only when the replay API reports an archived event. A large gap is not a reason to reload: replay fetches the same cached pages a first load would.
 
 **Ordered apply.** The client applies pages, buffered messages, the retained head, replay results and live envelopes through one ordered queue keyed by sequence, so a replay response can never interleave with a live envelope or be applied after a newer one.
 
