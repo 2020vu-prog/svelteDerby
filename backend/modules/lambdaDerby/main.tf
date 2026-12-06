@@ -146,7 +146,7 @@ resource "aws_iam_role" "iam_for_lambda" {
 
 resource "aws_cloudwatch_log_group" "derbyMainLogRetention" {
   name              = "/aws/lambda/${local.mainLambdaName}"
-  retention_in_days = 1
+  retention_in_days = 14
 }
 resource "aws_lambda_function_url" "lambda" {
   function_name      = aws_lambda_function.lambda.function_name
