@@ -265,6 +265,7 @@ describe("DdbUtils open events", () => {
         expect(ddbUtils.ddbPut).toHaveBeenCalledWith({
             PK: "OpenEvent",
             SK: "alpha:alpha.1",
+            orgIz: "alpha",
             name: "Spring",
             TTL: now + 3600,
         });
@@ -301,6 +302,42 @@ describe("DdbUtils open events", () => {
         expect(orgs.alpha.openEvents).toEqual([{ name: "A", freezesAt: now }]);
         expect(orgs.beta.openEvents).toBeUndefined();
         expect(orgs.gone).toBeUndefined();
+    });
+
+    test("matches organizations whose ids contain colons", async () => {
+        const ddbUtils = buildDdbUtils();
+        ddbUtils.ddbClient.send
+            .mockResolvedValueOnce(
+                page([
+                    { PK: "OrgConfig", SK: "IL" },
+                    { PK: "OrgConfig", SK: "IL:CHI2" },
+                ])
+            )
+            .mockResolvedValueOnce(
+                page([
+                    {
+                        PK: "OpenEvent",
+                        SK: "IL:CHI2:IL:CHI2.9c49b",
+                        orgIz: "IL:CHI2",
+                        name: "New",
+                        TTL: now,
+                    },
+                    {
+                        PK: "OpenEvent",
+                        SK: "IL:CHI2:IL:CHI2.ff0a3",
+                        name: "Old",
+                        TTL: now,
+                    },
+                ])
+            );
+
+        const orgs = await ddbUtils.ddbQueryOrgConfig();
+
+        expect(orgs["IL:CHI2"].openEvents.map((e) => e.name)).toEqual([
+            "New",
+            "Old",
+        ]);
+        expect(orgs.IL.openEvents).toBeUndefined();
     });
 
     test("still lists organizations when the entry query fails", async () => {
