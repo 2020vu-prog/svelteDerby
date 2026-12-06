@@ -205,11 +205,15 @@ async function mapLimit(items, limit, fn) {
  *   to the response body, or rejects.
  * @param {number} [io.pageSize]
  * @param {number} [io.concurrency]
+ * @param {() => void} [io.onArchived] called when a `fetchEnvelopes` page
+ *   reports the event archived: its envelopes have expired, so the caller
+ *   should reload the archive instead of replaying.
  */
 export function createDistPageLoader({
     getPage,
     pageSize = CLIENT_DIST_PAGE_SIZE,
     concurrency = PAGE_CONCURRENCY,
+    onArchived = () => {},
 }) {
     /** One page, following continuation tokens. */
     async function fetchPage(pageIndex, throughSequence) {
@@ -340,6 +344,7 @@ export function createDistPageLoader({
             const pages = await mapLimit(indexes, concurrency, (i) =>
                 fetchPage(i, knownThrough(i, lastIndex, throughSequence))
             );
+            if (pages.some((p) => p.archived)) onArchived();
             return pages
                 .flatMap((p) => p.envelopes)
                 .filter((e) => e.sequence >= fromSequence);
