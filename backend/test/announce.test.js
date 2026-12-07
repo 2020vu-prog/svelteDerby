@@ -92,3 +92,63 @@ test("A Phase Result Announcement", () => {
         announceResults.formatResultAnnouncement(aPhaseRS)
     ).resolves.toStrictEqual(ssm);
 });
+
+describe("SSML escaping", () => {
+    const ptcp = (props) =>
+        entityFactory.build({
+            PK: "Test.e8c88:PTCP",
+            SK: "100",
+            orgId: "Test.e8c88",
+            ...props,
+        });
+
+    test("ssmlName escapes markup characters in the name", () => {
+        expect(ptcp({ name: 'Tom & <Jerry> "TJ"' }).ssmlName).toBe(
+            "Tom &amp; &lt;Jerry&gt; &quot;TJ&quot;"
+        );
+    });
+
+    test("ssmlName escapes the phoneme attribute and text", () => {
+        const name = ptcp({
+            name: "A & B",
+            pName: 'a"b',
+            pType: "X-SAMPA",
+        }).ssmlName;
+        expect(name).toBe(
+            '<phoneme alphabet="x-sampa" ph="a&quot;b">A &amp; B</phoneme>'
+        );
+    });
+
+    test("spoken driver names stay valid in the announcement", () => {
+        const announce = new AnnounceResults();
+        announce.namesByCarNumber["100"] = ptcp({
+            name: "Tom & Jerry",
+        }).ssmlName;
+        expect(announce.getSpokenCarAndDriver("100")).toContain(
+            "driven by Tom &amp; Jerry"
+        );
+    });
+});
+
+describe("failed text to speech", () => {
+    test("nothing is broadcast when Polly fails", async () => {
+        const announce = new AnnounceResults(
+            {},
+            {
+                polly: {
+                    send: jest
+                        .fn()
+                        .mockRejectedValue(new Error("Invalid SSML request")),
+                },
+                s3: { send: jest.fn() },
+                sns: { send: jest.fn() },
+                iotdata: { send: jest.fn() },
+            }
+        );
+
+        await announce.ttsAndPropagate("Test.e8c88", "<speak>&</speak>", "p");
+
+        expect(announce.iotdata.send).not.toHaveBeenCalled();
+        expect(announce.sns.send).not.toHaveBeenCalled();
+    });
+});
