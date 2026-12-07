@@ -18,6 +18,7 @@ prefix=svelte-derby-
 maxEvents=20
 all=false
 transitions=5
+related=false
 context=5
 
 usage() {
@@ -28,6 +29,8 @@ Usage: $0 [--hours N] [--prefix PREFIX] [--max N] [--all]
   --max N        most log events shown per alarm (default $maxEvents)
   --transitions N  newest ALARM transitions searched per alarm (default $transitions)
   --context N    minutes of logs searched before each transition (default $context)
+  --related      also show the other log lines of each failing invocation
+                 (same Lambda request ID), e.g. the input that was rejected
   --all          also scan alarms that did not enter ALARM in the window
 EOF
   exit 2
@@ -42,6 +45,7 @@ while [[ $# -gt 0 ]]; do
     --max) [[ $# -ge 2 ]] && isNumber "$2" || usage; maxEvents=$2; shift 2 ;;
     --transitions) [[ $# -ge 2 ]] && isNumber "$2" || usage; transitions=$2; shift 2 ;;
     --context) [[ $# -ge 2 ]] && isNumber "$2" || usage; context=$2; shift 2 ;;
+    --related) related=true; shift ;;
     --all) all=true; shift ;;
     *) usage ;;
   esac
@@ -89,6 +93,27 @@ isoOf() {
     date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ
 }
 
+# showRelated GROUP START_MS END_MS EVENTS_JSON: for the first few matched
+# events, prints every line logged by the same Lambda invocation.
+showRelated() {
+  local group=$1 from=$2 to=$3 events=$4 id lines
+  while IFS= read -r id; do
+    [[ -n $id ]] || continue
+    echo "    -- invocation $id:"
+    lines=$(aws logs filter-log-events --log-group-name "$group" \
+      --start-time "$from" --end-time "$to" --filter-pattern "\"$id\"" \
+      --max-items 50 --output json 2>&1) || {
+      echo "      Could not read the invocation: $lines" >&2
+      continue
+    }
+    jq -r '.events[]
+           | select(.message | test("^(START|END|REPORT) ") | not)
+           | "      \(.timestamp / 1000 | floor | todate)  \(.message | rtrimstr("\n") | gsub("\n"; " ") | .[0:1500])"' <<<"$lines"
+  done < <(jq -r '[.events[].message
+                   | capture("(?<id>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")?
+                   | .id] | unique | .[0:3][]' <<<"$events")
+}
+
 # searchLogs GROUP PATTERN START_MS END_MS: prints matches, or says why none.
 searchLogs() {
   local group=$1 pattern=$2 from=$3 to=$4 events count any
@@ -102,6 +127,7 @@ searchLogs() {
   if [[ $count -gt 0 ]]; then
     jq -r '.events[]
            | "    \(.timestamp / 1000 | floor | todate)  [\(.logStreamName | split("/") | last)]  \(.message | rtrimstr("\n") | gsub("\n"; " ") | .[0:600])"' <<<"$events"
+    [[ $related != true ]] || showRelated "$group" "$from" "$to" "$events"
     return 0
   fi
   # Nothing matched: show whether the group has any events in this window.
