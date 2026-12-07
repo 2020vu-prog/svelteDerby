@@ -82,7 +82,13 @@ class TmpCache {
         };
         try {
             const data = await this.s3.send(new GetObjectCommand(params));
-            log.debug("s3 getObject ok", data);
+            // Not the whole response: its stream objects print text that
+            // matches the logged-errors alarm pattern (monitoring.tf).
+            log.debug("s3 getObject ok", key, {
+                ContentLength: data.ContentLength,
+                ETag: data.ETag,
+                LastModified: data.LastModified,
+            });
 
             const rc = data.Body.transformToString
                 ? await data.Body.transformToString("utf8")
