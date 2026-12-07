@@ -58,6 +58,38 @@ test("TmpCache consumes the v3 S3 response body explicitly", async () => {
     );
 });
 
+test("TmpCache logs S3 metadata, not the response body", async () => {
+    // The lambda's own copy of loglevel, not this package's.
+    const log = require(
+        require.resolve("loglevel", {
+            paths: [require.resolve("../modules/lambdaDerby/src/tmpCache.js")],
+        })
+    );
+    const debug = jest.spyOn(log, "debug").mockImplementation(() => {});
+    const s3Client = {
+        send: jest.fn().mockResolvedValue({
+            ContentLength: 11,
+            ETag: '"abc"',
+            Body: {
+                transformToString: jest.fn().mockResolvedValue('{"ok":true}'),
+                handleError: () => {},
+            },
+        }),
+    };
+    const cache = new TmpCache({ send: jest.fn() }, s3Client);
+
+    try {
+        await cache.getS3("bucket", "key");
+        expect(debug).toHaveBeenCalledWith("s3 getObject ok", "key", {
+            ContentLength: 11,
+            ETag: '"abc"',
+            LastModified: undefined,
+        });
+    } finally {
+        debug.mockRestore();
+    }
+});
+
 test("S3 listing treats omitted v3 Contents as an empty list", async () => {
     const s3Client = { send: jest.fn().mockResolvedValue({}) };
 

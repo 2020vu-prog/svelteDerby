@@ -816,13 +816,13 @@ class DdbUtils {
         // if there was an error, lambda will  fail.   that is ok here.  nothing returned
     }
     fmtPendingError(data, cnList) {
-        log.debug("fmtPendingError looking:", cnList);
+        log.debug("already pending, looking for:", cnList);
         const offenders = {};
         cnList.forEach((tgtCn) => {
             data.Items.forEach((item) => {
                 item.cn.L.forEach((itemCn) => {
                     if (tgtCn === itemCn.S) {
-                        log.debug("fmtPendingError found offender:", tgtCn);
+                        log.debug("already pending car:", tgtCn);
                         offenders[tgtCn] = "Already Pending";
                     }
                 });
