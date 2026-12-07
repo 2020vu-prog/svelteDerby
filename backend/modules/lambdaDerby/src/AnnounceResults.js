@@ -16,13 +16,7 @@ const {
 } = require("@aws-sdk/client-sns");
 
 // Text interpolated into SSML must not contain markup characters.
-function escapeXml(text) {
-    return String(text ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-}
+const { escapeXml } = EntityFactory;
 
 function isDefined(x) {
     return !(typeof x === "undefined" || x === null);

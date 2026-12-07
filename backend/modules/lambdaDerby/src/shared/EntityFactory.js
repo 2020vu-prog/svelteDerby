@@ -960,4 +960,7 @@ class EntityFactory {
     }
 }
 
+// Shared with AnnounceResults, which also builds SSML.
+EntityFactory.escapeXml = escapeXml;
+
 module.exports = EntityFactory;
