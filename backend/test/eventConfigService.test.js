@@ -279,30 +279,14 @@ describe("addEventConfig", () => {
 describe("addParticipant2", () => {
     const driver = { orgId: ORG_ID, number: 7, name: "Racer" };
 
-    test("escapes markup characters in the announced driver name", async () => {
-        const { service, announce } = build({
-            ddbQueryPkSk: jest.fn(async () => null),
-        });
-
-        await service.addParticipant2({ ...driver, name: "Tom & <Jerry>" });
-
-        expect(announce.submitToPolly).toHaveBeenCalledWith(
-            "<speak>added driver: Tom &amp; &lt;Jerry&gt;</speak>",
-            ORG_ID
-        );
-    });
-
-    test("announces the new driver and saves a participant record", async () => {
+    test("saves a participant record without requesting speech", async () => {
         const { service, ddbUtils, announce } = build({
             ddbQueryPkSk: jest.fn(async () => null),
         });
 
         await service.addParticipant2({ ...driver });
 
-        expect(announce.submitToPolly).toHaveBeenCalledWith(
-            "<speak>added driver: Racer</speak>",
-            ORG_ID
-        );
+        expect(announce.submitToPolly).not.toHaveBeenCalled();
         expect(ddbUtils.addSingle).toHaveBeenCalledWith({
             ...driver,
             PK: ":PTCP",
