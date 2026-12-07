@@ -187,10 +187,6 @@ class EventConfigService {
                 json.maintainerHashes = existing.maintainerHashes;
             }
         }
-        const paTask = await this.newAnnounceResults().submitToPolly(
-            "added driver: " + json.name,
-            json.orgId
-        );
         return await this.ddbUtils.addSingle(json);
     }
 }
