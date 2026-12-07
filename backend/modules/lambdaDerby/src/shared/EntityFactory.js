@@ -1,6 +1,16 @@
 const crypto = require("crypto");
 const log = require("loglevel");
 const entityFactories = {};
+
+// Participant names are typed by users; unescaped &, < or " make the SSML
+// invalid and Polly rejects the whole announcement.
+function escapeXml(text) {
+    return String(text ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
 const OrgPermEid = ":OrgPerm";
 const UserDisplayNameEid = ":UserDisplayName";
 const RacePhaseEid = ":RP";
@@ -757,11 +767,11 @@ entityFactories["Participant"] = class Participant extends EntityBase {
     }
     get ssmlName() {
         if (this.pType === "X-SAMPA") {
-            return `<phoneme alphabet="x-sampa" ph="${this.pName}">${this.name}</phoneme>`;
+            return `<phoneme alphabet="x-sampa" ph="${escapeXml(this.pName)}">${escapeXml(this.name)}</phoneme>`;
         } else if (this.pType === "English") {
-            return this.pName;
+            return escapeXml(this.pName);
         } else {
-            return this.name;
+            return escapeXml(this.name);
         }
     }
 };

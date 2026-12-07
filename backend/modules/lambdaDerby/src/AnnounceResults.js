@@ -15,6 +15,15 @@ const {
     SNSClient,
 } = require("@aws-sdk/client-sns");
 
+// Text interpolated into SSML must not contain markup characters.
+function escapeXml(text) {
+    return String(text ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
 function isDefined(x) {
     return !(typeof x === "undefined" || x === null);
 }
@@ -42,6 +51,11 @@ class AnnounceResults {
 
     // invoked on callback with known mp3 file.
     async propagateIotGeneric(orgId, mp3Path) {
+        if (!mp3Path) {
+            // Polly or the S3 save failed; nothing exists to play.
+            console.log(`Skipping PA broadcast for ${orgId}: no audio file.`);
+            return;
+        }
         await this.propagateIotMqtt(orgId, mp3Path);
         await this.propagateIotZelloSns(orgId, mp3Path);
     }
@@ -171,7 +185,7 @@ class AnnounceResults {
             );
             return await this.saveToS3(orgId, audioBytes);
         } catch (err) {
-            log.debug("pollySpeech err:", err); // successful response
+            log.debug("pollySpeech err:", err, "for ssml:", msg);
         }
     }
     async saveToS3(orgId, bytes) {
@@ -364,7 +378,7 @@ class AnnounceResults {
     }
     expandPhaseForSpeech(pl, pt) {
         if (!pt || pt === "R") {
-            return `Phase <say-as interpret-as="characters" >${pl}</say-as>`;
+            return `Phase <say-as interpret-as="characters" >${escapeXml(pl)}</say-as>`;
         }
         if (pt.startsWith("T")) {
             return `is a Trial Run`;
@@ -381,7 +395,7 @@ class AnnounceResults {
         return "Unknown Phase Type";
     }
     expandDigitsForSpeech(cn) {
-        return `<say-as interpret-as="characters" >${cn}</say-as>`;
+        return `<say-as interpret-as="characters" >${escapeXml(cn)}</say-as>`;
     }
     formatResultMsg(phaseDescriptor, cnArray, phaseResultMS) {
         var returnCarNumber = "";
