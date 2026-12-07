@@ -5,7 +5,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "5.82.2"
+      version = "6.75.0"
     }
     # Some existing environment states still contain a local_file resource.
     # Keep its provider available until those states have been reconciled.
