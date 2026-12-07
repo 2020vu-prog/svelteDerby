@@ -2,6 +2,7 @@
 const log = require("loglevel");
 const { PublishCommand: SnsPublishCommand } = require("@aws-sdk/client-sns");
 const { getSourceName } = require("./utils");
+const EntityFactory = require("./shared/EntityFactory.js");
 
 class EventConfigService {
     constructor({
@@ -187,8 +188,9 @@ class EventConfigService {
                 json.maintainerHashes = existing.maintainerHashes;
             }
         }
+        // Polly is asked for SSML, so plain text is rejected as invalid.
         const paTask = await this.newAnnounceResults().submitToPolly(
-            "added driver: " + json.name,
+            `<speak>added driver: ${EntityFactory.escapeXml(json.name)}</speak>`,
             json.orgId
         );
         return await this.ddbUtils.addSingle(json);
