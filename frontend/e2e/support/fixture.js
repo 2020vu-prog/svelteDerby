@@ -39,8 +39,14 @@ function expectOk(result, what) {
  * and (optionally) a bracket chart whose heat 01 has cars 100 and 109 in it,
  * which makes the backend create the pending race for that heat. Every call
  * uses a fresh orgId, so specs can run in parallel without sharing state.
+ * With `waitForDistribution: false` it returns as soon as the writes are
+ * accepted, before they have reached the distribution table.
  */
-async function createEventFixture(page, request, { chart = false } = {}) {
+async function createEventFixture(
+    page,
+    request,
+    { chart = false, waitForDistribution = true } = {}
+) {
     const api = createApi(
         request,
         new URL(page.url()).origin,
@@ -96,6 +102,18 @@ async function createEventFixture(page, request, { chart = false } = {}) {
         }
     }
     const isDriver = (entity) => /:PTCP$/.test(entity.PK || "");
+    if (!waitForDistribution) {
+        return {
+            api,
+            ...scope,
+            eventName,
+            drivers,
+            chartId,
+            chartName,
+            waitForHistory: (description, predicate) =>
+                waitForHistory(api, scope, description, predicate),
+        };
+    }
     await waitForHistory(
         api,
         scope,
