@@ -19,6 +19,7 @@ test("a record written just before the event is opened appears without a refresh
 }) => {
     await page.goto("/");
     const fixture = await createEventFixture(page, request, {
+        label: "first-load gap",
         waitForDistribution: false,
     });
 

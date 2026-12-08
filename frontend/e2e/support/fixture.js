@@ -41,12 +41,17 @@ function expectOk(result, what) {
  * uses a fresh orgId, so specs can run in parallel without sharing state.
  * With `waitForDistribution: false` it returns as soon as the writes are
  * accepted, before they have reached the distribution table.
+ * `label` says what the test checks; it goes into the event name so the
+ * events in the Test org's list can be told apart.
  */
 async function createEventFixture(
     page,
     request,
-    { chart = false, waitForDistribution = true } = {}
+    { label, chart = false, waitForDistribution = true } = {}
 ) {
+    if (!label) {
+        throw new Error("createEventFixture needs a label for the event name");
+    }
     const api = createApi(
         request,
         new URL(page.url()).origin,
@@ -54,7 +59,7 @@ async function createEventFixture(
     );
     const runId = Math.random().toString(36).slice(2, 7);
     const orgId = `${ORG_IZ}.e2e${runId}`;
-    const eventName = `e2e event ${runId}`;
+    const eventName = `e2e ${label} ${runId}`;
     const scope = { orgIz: ORG_IZ, orgId };
 
     expectOk(
@@ -74,7 +79,7 @@ async function createEventFixture(
     }
 
     let chartId;
-    const chartName = `e2e chart ${runId}`;
+    const chartName = `e2e chart ${label} ${runId}`;
     if (chart) {
         const added = expectOk(
             await api.post("/addChart", {
