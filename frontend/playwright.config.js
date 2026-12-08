@@ -29,7 +29,11 @@ module.exports = defineConfig({
     reporter: "list",
     use: {
         baseURL,
-        trace: "on-first-retry",
+        // Keep what a failure looked like, so an intermittent failure can be
+        // investigated without rerunning it. Each run clears test-results/,
+        // so copy it before running again.
+        trace: "retain-on-failure",
+        screenshot: "only-on-failure",
     },
     projects: [
         {

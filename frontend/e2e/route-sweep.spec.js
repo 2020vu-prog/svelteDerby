@@ -1,3 +1,4 @@
+const fs = require("fs");
 const { test, expect } = require("./support/test");
 const { loadCredentials } = require("./support/credentials");
 const { selectEvent } = require("./support/ui");
@@ -58,6 +59,59 @@ function routeFor(definition, fixture) {
     );
 }
 
+/** Records a page's requests still in flight, failed ones, and console errors. */
+function watchNetwork(page) {
+    const started = Date.now();
+    const pending = new Map();
+    const failed = [];
+    const consoleErrors = [];
+    page.on("request", (r) => pending.set(r, Date.now() - started));
+    page.on("requestfinished", (r) => pending.delete(r));
+    page.on("requestfailed", (r) => {
+        pending.delete(r);
+        failed.push(`${r.method()} ${r.url()} ${r.failure()?.errorText}`);
+    });
+    page.on("console", (m) => {
+        if (m.type() === "error") consoleErrors.push(m.text().slice(0, 300));
+    });
+    return () => ({
+        elapsedMs: Date.now() - started,
+        pending: [...pending].map(
+            ([r, at]) => `${r.method()} ${r.url()} (sent at ${at} ms)`
+        ),
+        failed,
+        consoleErrors,
+    });
+}
+
+// When a route does not load, keeps what its page showed and what it was
+// waiting for, so an intermittent failure can be investigated afterwards.
+async function attachLoadFailure(id, page, network) {
+    // Written as files in the test's output folder, so they are kept with
+    // the list reporter too, not only in a report.
+    const info = test.info();
+    const screenshotPath = info.outputPath(`${id}-load-failure.png`);
+    const taken = await page
+        .screenshot({ path: screenshotPath, fullPage: true })
+        .then(() => true)
+        .catch(() => false);
+    if (taken) {
+        await info.attach(`${id} screenshot`, {
+            path: screenshotPath,
+            contentType: "image/png",
+        });
+    }
+    const networkPath = info.outputPath(`${id}-load-failure.json`);
+    fs.writeFileSync(
+        networkPath,
+        JSON.stringify({ url: page.url(), ...network() }, null, 2)
+    );
+    await info.attach(`${id} network`, {
+        path: networkPath,
+        contentType: "application/json",
+    });
+}
+
 test("every route opens without an uncaught error", async ({
     page,
     sharedEvent,
@@ -77,12 +131,14 @@ test("every route opens without an uncaught error", async ({
         routePage.on("pageerror", (error) =>
             errors.add(`PAGEERROR ${String(error.message).slice(0, 140)}`)
         );
+        const network = watchNetwork(routePage);
         try {
             await routePage.goto(`/#${route}`);
             await routePage.locator("#topnav").waitFor({ timeout: 15000 });
             await routePage.waitForTimeout(2500);
         } catch (error) {
             errors.add(`NAVIGATION ${error.message.slice(0, 100)}`);
+            await attachLoadFailure(definition.id, routePage, network);
         }
         if (errors.size) {
             errorsByRoute[`${definition.id} ${route}`] = [...errors].sort();
