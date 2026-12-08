@@ -75,7 +75,7 @@ resource "aws_lambda_function" "lambda" {
 
   role        = aws_iam_role.iam_for_lambda_dist_publisher.arn
   handler     = "dist/distPublisher.handler"
-  runtime     = "nodejs22.x"
+  runtime     = "nodejs24.x"
   memory_size = 512
   # Retained publishes are spaced one second apart per topic and a throttled
   # publish is retried in-process, so a batch can wait. Allow for that.

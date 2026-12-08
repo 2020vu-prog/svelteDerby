@@ -1,6 +1,6 @@
 ##NOTE:
-* Backend Lambda runtimes are currently mixed: `derbyMain` and `dynamoMain` use Node 16, while `sqsCcaMain` uses Node 22.
-* Node 22 is recommended for local backend development. See each module's documentation for its deployed runtime.
+* The Terraform-managed Lambdas (`lambdaDerby`, `lambdaDistPublisher`, `lambdaDynamo`, `lambdaSqs`) run on Node 24 (`nodejs24.x`).
+* Node 24 is required for local backend development; `backend/test` enforces Node 24 and npm 11.
 
 # Stand up AWS infrastructure
 * copy awsVarTemplate.sh to a private file (probably outside of the git tree)
