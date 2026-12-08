@@ -283,13 +283,15 @@ resource "aws_cloudfront_distribution" "derbyApp" {
 
     forwarded_values {
       query_string = true
+      # Keep these sorted: CloudFront returns them in sorted order, and any
+      # other order shows up as an in-place change on every plan.
       query_string_cache_keys = [
+        "continuationToken",
         "orgId",
         "orgIz",
         "pageIndex",
         "pageSize",
         "throughSequence",
-        "continuationToken",
       ]
 
       cookies {

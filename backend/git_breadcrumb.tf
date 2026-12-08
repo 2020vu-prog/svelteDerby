@@ -8,7 +8,8 @@ resource "aws_ssm_parameter" "git_breadcrumb" {
 
   description = "Git branch/hash/dirty breadcrumb for the Terraform deployment"
   type        = "String"
-  value = jsonencode({
+  # Not a secret: insecure_value keeps the breadcrumb visible in plans.
+  insecure_value = jsonencode({
     branch    = data.external.git_breadcrumb.result.branch
     hash      = data.external.git_breadcrumb.result.hash
     buildTime = data.external.git_breadcrumb.result.buildTime
