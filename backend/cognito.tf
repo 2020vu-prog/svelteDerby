@@ -127,16 +127,16 @@ resource "aws_cognito_identity_pool" "derbyMainIdp" {
 }
 locals {
   awsCognitoSettingsJson = jsonencode({
-    "aws_project_region"              = "${data.aws_region.current.name}",
+    "aws_project_region"              = "${data.aws_region.current.region}",
     "aws_cognito_identity_pool_id"    = "${aws_cognito_identity_pool.derbyMainIdp.id}",
-    "aws_cognito_region"              = "${data.aws_region.current.name}",
+    "aws_cognito_region"              = "${data.aws_region.current.region}",
     "aws_user_pools_id"               = "${aws_cognito_user_pool.derbyUserPool.id}",
     "aws_user_pools_web_client_id"    = "${aws_cognito_user_pool_client.sveltePoolClient.id}",
     "aws_user_pools_hosted_client_id" = aws_cognito_user_pool_client.hosted_client.id,
 
-    "aws_pubsub_region"   = "${data.aws_region.current.name}",
+    "aws_pubsub_region"   = "${data.aws_region.current.region}",
     "aws_pubsub_endpoint" = "wss://${data.aws_iot_endpoint.mqtt.endpoint_address}/mqtt",
-    "hosted_url"          = "https://${aws_cognito_user_pool_domain.derbyUserPool.domain}.auth.${data.aws_region.current.name}.amazoncognito.com",
+    "hosted_url"          = "https://${aws_cognito_user_pool_domain.derbyUserPool.domain}.auth.${data.aws_region.current.region}.amazoncognito.com",
     "mqtt_ps_url"         = data.aws_ssm_parameter.iot_access_url.value,
     "mqtt_ps_key"         = data.aws_ssm_parameter.iot_access_key.value,
     "DeployEnvironment"   = var.DeployEnvironment,

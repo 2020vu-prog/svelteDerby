@@ -47,11 +47,14 @@ resource "aws_s3_bucket" "cdnLogBucket" {
 }
 resource "aws_s3_bucket_lifecycle_configuration" "cdnLogBucket" {
   bucket = aws_s3_bucket.cdnLogBucket.id
+  # Match the bucket's existing setting; provider 6.x otherwise defaults to all_storage_classes_128K.
+  transition_default_minimum_object_size = "varies_by_storage_class"
   rule {
     id     = "log"
     status = "Enabled"
 
-
+    # Apply the rule to every object in the bucket.
+    filter {}
 
     abort_incomplete_multipart_upload {
       days_after_initiation = 2
