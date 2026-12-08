@@ -1,6 +1,5 @@
 const { test, expect } = require("./support/test");
 const { loadCredentials } = require("./support/credentials");
-const { createEventFixture } = require("./support/fixture");
 const { signIn } = require("./support/login");
 const { openEventList, selectEvent } = require("./support/ui");
 
@@ -36,12 +35,10 @@ test.describe("signing in", () => {
 test.describe("choosing an event", () => {
     test("an event is chosen from the organization's list and becomes the current event", async ({
         page,
-        request,
+        sharedEvent,
     }) => {
         await page.goto("/");
-        const fixture = await createEventFixture(page, request, {
-            label: "event selection",
-        });
+        const fixture = sharedEvent;
 
         const eventLink = await openEventList(page, fixture.eventName);
         await expect(eventLink).toBeVisible();
@@ -58,12 +55,10 @@ test.describe("choosing an event", () => {
 
     test("the event's drivers are available once it is selected", async ({
         page,
-        request,
+        sharedEvent,
     }) => {
         await page.goto("/");
-        const fixture = await createEventFixture(page, request, {
-            label: "event drivers",
-        });
+        const fixture = sharedEvent;
 
         await selectEvent(page, fixture.eventName);
 

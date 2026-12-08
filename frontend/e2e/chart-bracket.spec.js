@@ -43,13 +43,10 @@ async function finishHeatOne(api, fixture) {
 test.describe("bracket charts", () => {
     test("a chart is listed, and opening it shows the racers placed in heat 1", async ({
         page,
-        request,
+        sharedEvent,
     }) => {
         await page.goto("/");
-        const fixture = await createEventFixture(page, request, {
-            label: "chart heat 1 racers",
-            chart: true,
-        });
+        const fixture = sharedEvent;
         await selectEvent(page, fixture.eventName);
 
         await openTab(page, "Charts");
@@ -107,13 +104,10 @@ test.describe("bracket charts", () => {
 
     test("opening a heat from the pending list jumps to its place on the chart", async ({
         page,
-        request,
+        sharedEvent,
     }) => {
         await page.goto("/");
-        const fixture = await createEventFixture(page, request, {
-            label: "chart pending heat jump",
-            chart: true,
-        });
+        const fixture = sharedEvent;
         await selectEvent(page, fixture.eventName);
 
         await openTab(page, "Pending");

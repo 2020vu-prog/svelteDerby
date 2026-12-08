@@ -1,6 +1,5 @@
 const { test, expect } = require("./support/test");
 const { loadCredentials } = require("./support/credentials");
-const { createEventFixture } = require("./support/fixture");
 const { selectEvent } = require("./support/ui");
 const routeCatalog = require("../src/routes/routeCatalog.js");
 
@@ -61,15 +60,12 @@ function routeFor(definition, fixture) {
 
 test("every route opens without an uncaught error", async ({
     page,
-    request,
+    sharedEvent,
     context,
 }) => {
     test.setTimeout(420000);
     await page.goto("/");
-    const fixture = await createEventFixture(page, request, {
-        label: "route sweep",
-        chart: true,
-    });
+    const fixture = sharedEvent;
     await selectEvent(page, fixture.eventName);
 
     const errorsByRoute = {};

@@ -86,12 +86,10 @@ test.describe("running a race", () => {
 test.describe("announcing", () => {
     test("a typed announcement is requested from the backend", async ({
         page,
-        request,
+        sharedEvent,
     }) => {
         await page.goto("/");
-        const fixture = await createEventFixture(page, request, {
-            label: "announcement",
-        });
+        const fixture = sharedEvent;
         await selectEvent(page, fixture.eventName);
         await page.goto("/#/ManualAnnouncement");
         await page
