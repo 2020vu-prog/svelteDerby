@@ -39,7 +39,9 @@ test.describe("choosing an event", () => {
         request,
     }) => {
         await page.goto("/");
-        const fixture = await createEventFixture(page, request);
+        const fixture = await createEventFixture(page, request, {
+            label: "event selection",
+        });
 
         const eventLink = await openEventList(page, fixture.eventName);
         await expect(eventLink).toBeVisible();
@@ -59,7 +61,9 @@ test.describe("choosing an event", () => {
         request,
     }) => {
         await page.goto("/");
-        const fixture = await createEventFixture(page, request);
+        const fixture = await createEventFixture(page, request, {
+            label: "event drivers",
+        });
 
         await selectEvent(page, fixture.eventName);
 

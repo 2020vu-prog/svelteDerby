@@ -47,6 +47,7 @@ test.describe("bracket charts", () => {
     }) => {
         await page.goto("/");
         const fixture = await createEventFixture(page, request, {
+            label: "chart heat 1 racers",
             chart: true,
         });
         await selectEvent(page, fixture.eventName);
@@ -71,6 +72,7 @@ test.describe("bracket charts", () => {
     }) => {
         await page.goto("/");
         const fixture = await createEventFixture(page, request, {
+            label: "chart heat 1 advances",
             chart: true,
         });
         await finishHeatOne(fixture.api, fixture);
@@ -109,6 +111,7 @@ test.describe("bracket charts", () => {
     }) => {
         await page.goto("/");
         const fixture = await createEventFixture(page, request, {
+            label: "chart pending heat jump",
             chart: true,
         });
         await selectEvent(page, fixture.eventName);

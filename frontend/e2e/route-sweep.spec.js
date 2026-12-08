@@ -66,7 +66,10 @@ test("every route opens without an uncaught error", async ({
 }) => {
     test.setTimeout(420000);
     await page.goto("/");
-    const fixture = await createEventFixture(page, request, { chart: true });
+    const fixture = await createEventFixture(page, request, {
+        label: "route sweep",
+        chart: true,
+    });
     await selectEvent(page, fixture.eventName);
 
     const errorsByRoute = {};

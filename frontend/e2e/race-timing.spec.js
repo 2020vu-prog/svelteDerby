@@ -18,6 +18,7 @@ test.describe("running a race", () => {
     }) => {
         await page.goto("/");
         const fixture = await createEventFixture(page, request, {
+            label: "two-phase race",
             chart: true,
         });
         await selectEvent(page, fixture.eventName);
@@ -57,6 +58,7 @@ test.describe("running a race", () => {
     }) => {
         await page.goto("/");
         const fixture = await createEventFixture(page, request, {
+            label: "wrong-lane phase B",
             chart: true,
         });
         await selectEvent(page, fixture.eventName);
@@ -87,7 +89,9 @@ test.describe("announcing", () => {
         request,
     }) => {
         await page.goto("/");
-        const fixture = await createEventFixture(page, request);
+        const fixture = await createEventFixture(page, request, {
+            label: "announcement",
+        });
         await selectEvent(page, fixture.eventName);
         await page.goto("/#/ManualAnnouncement");
         await page

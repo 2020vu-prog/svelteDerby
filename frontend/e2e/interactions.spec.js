@@ -18,7 +18,10 @@ test("clicking a slot on the SVG chart opens that heat's position screen", async
     request,
 }) => {
     await page.goto("/");
-    const fixture = await createEventFixture(page, request, { chart: true });
+    const fixture = await createEventFixture(page, request, {
+        label: "chart slot click",
+        chart: true,
+    });
     await selectEvent(page, fixture.eventName);
 
     await page.goto(`/#/chartSvgPrototype/${fixture.chartId}`);
@@ -34,7 +37,10 @@ test("the ellipsis button on a pending race shows and hides its toolbar", async 
     request,
 }) => {
     await page.goto("/");
-    const fixture = await createEventFixture(page, request, { chart: true });
+    const fixture = await createEventFixture(page, request, {
+        label: "pending race toolbar",
+        chart: true,
+    });
     await selectEvent(page, fixture.eventName);
     await openTab(page, "Pending");
 
@@ -58,7 +64,10 @@ test("a timer chosen on the timer config screen is saved with the config, and th
     request,
 }) => {
     await page.goto("/");
-    const fixture = await createEventFixture(page, request, { chart: true });
+    const fixture = await createEventFixture(page, request, {
+        label: "timer config",
+        chart: true,
+    });
     await selectEvent(page, fixture.eventName);
 
     // The offline timers are real stored timers, so no timer needs to be running.
@@ -107,7 +116,9 @@ test("the Add driver button is disabled while the walkup link is not a Spotify t
     request,
 }) => {
     await page.goto("/");
-    const fixture = await createEventFixture(page, request);
+    const fixture = await createEventFixture(page, request, {
+        label: "walkup link",
+    });
     await selectEvent(page, fixture.eventName);
 
     await page.goto("/#/driverAdd");
@@ -131,7 +142,10 @@ test("dragging a hot spot in chart edit mode changes the position that Copy Json
     context,
 }) => {
     await page.goto("/");
-    const fixture = await createEventFixture(page, request, { chart: true });
+    const fixture = await createEventFixture(page, request, {
+        label: "chart hot spot drag",
+        chart: true,
+    });
     await selectEvent(page, fixture.eventName);
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 
@@ -168,7 +182,10 @@ test("holding the Refresh button asks for a fresh token, and a plain click does 
     request,
 }) => {
     await page.goto("/");
-    const fixture = await createEventFixture(page, request);
+    const fixture = await createEventFixture(page, request, {
+        // not "refresh": the Refresh button locator would match the event name
+        label: "long-press token",
+    });
     await selectEvent(page, fixture.eventName);
     const refresh = page.getByRole("button", { name: "Refresh" }).first();
     const message = page.getByText("Refreshing token, please Wait.");
