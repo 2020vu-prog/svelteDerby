@@ -4,7 +4,7 @@
 and writes an event's final archive (`CCF`). The function, queue and file names
 date from the routine consolidation (`CCA`) it no longer performs.
 
-The Lambda runs on Node 22 and bundles the AWS SDK for JavaScript v3 clients it
+The Lambda runs on Node 24 and bundles the AWS SDK for JavaScript v3 clients it
 uses. It does not depend on an SDK supplied by the Lambda runtime.
 
 ## Request format
@@ -70,7 +70,7 @@ make package.zip
 `bundledDependencies` list in `package.json` must contain every direct runtime
 dependency that belongs in the deployment ZIP.
 
-A basic Node 22 smoke test is:
+A basic Node 24 smoke test is:
 
 ```bash
 AwsRegion=us-east-2 npx --yes node@22 -e \
