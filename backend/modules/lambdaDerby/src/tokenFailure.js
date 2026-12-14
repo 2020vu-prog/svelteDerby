@@ -5,6 +5,7 @@ const {
     JwtInvalidSignatureError,
     JwtWithoutValidKidError,
     KidNotFoundInJwksError,
+    WaitPeriodNotYetEndedJwkError,
 } = require("aws-jwt-verify/error");
 
 // Failures caused by what the caller sent: no token, or one that is
@@ -15,6 +16,10 @@ const CALLER_ERRORS = [
     JwtInvalidSignatureError,
     JwtWithoutValidKidError,
     KidNotFoundInJwksError,
+    // The verifier's pause after an unknown key id. It starts only when the
+    // signing keys were fetched and did not contain that id; a failed fetch
+    // does not start one, so an outage is still logged.
+    WaitPeriodNotYetEndedJwkError,
 ];
 
 /**
