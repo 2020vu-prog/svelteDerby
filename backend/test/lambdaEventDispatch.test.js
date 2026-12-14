@@ -245,3 +245,36 @@ describe("other events", () => {
         await expect(service.dispatch(event)).rejects.toBeInstanceOf(TypeError);
     });
 });
+
+test("the event log leaves out the caller's credentials", async () => {
+    // The lambda's own copy of loglevel, not this package's.
+    const log = require(
+        require.resolve("loglevel", {
+            paths: [
+                require.resolve("../modules/lambdaDerby/src/LambdaEventDispatch.js"),
+            ],
+        })
+    );
+    const debug = jest.spyOn(log, "debug").mockImplementation(() => {});
+    const { service, apiRouter } = build();
+    const event = {
+        rawPath: "/app/getDist",
+        headers: { authorization: "secret-token", host: "example.test" },
+        multiValueHeaders: { Authorization: ["secret-token"] },
+        cookies: ["session=secret-cookie"],
+    };
+
+    try {
+        await service.dispatch(event);
+
+        const logged = debug.mock.calls.flat().join(" ");
+        expect(logged).toContain("example.test");
+        expect(logged).not.toMatch(/secret-/);
+        // the request itself still carries the token
+        expect(apiRouter.dispatch.mock.calls[0][0].headers.authorization).toBe(
+            "secret-token"
+        );
+    } finally {
+        debug.mockRestore();
+    }
+});

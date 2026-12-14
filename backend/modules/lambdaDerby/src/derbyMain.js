@@ -59,6 +59,7 @@ const SnsFinishTimeIngestion = require("./SnsFinishTimeIngestion");
 const LambdaEventDispatch = require("./LambdaEventDispatch");
 const { createResponseHelpers } = require("./response");
 const { getShaCars } = require("./utils");
+const { logTokenFailure } = require("./tokenFailure");
 const requestContext = require("./RequestContext");
 
 const { buildResponse, getDerbyMainVersionInfo } = createResponseHelpers({
@@ -591,7 +592,7 @@ async function authenticateApiRequest(event) {
         const payload = await jwtVerifier.verify(event.headers.authorization);
         if (payload && payload.email) decodedJwt = payload;
     } catch (err) {
-        log.debug("Token not valid; continuing as Anonymous", err);
+        logTokenFailure(err);
     }
     return {
         claims: decodedJwt,
