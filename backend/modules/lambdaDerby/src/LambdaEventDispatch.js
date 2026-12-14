@@ -4,6 +4,13 @@ const log = require("loglevel");
 const { CopyObjectCommand } = require("@aws-sdk/client-s3");
 const { decodeS3EventKey, encodeS3CopySource } = require("./S3Utils");
 
+// Request headers that sign the caller in. Logged in full, anyone who can read
+// the logs could reuse them.
+const SECRET_KEYS = /^(authorization|cookie|cookies|x-amz-security-token)$/i;
+
+const redactSecrets = (key, value) =>
+    SECRET_KEYS.test(key) ? "[redacted]" : value;
+
 // The outermost Lambda trigger adapter: works out which kind of event
 // invoked the function (API Gateway v1 or v2, EventBridge cron, SNS, or S3)
 // and hands it to the right collaborator.
@@ -36,7 +43,7 @@ class LambdaEventDispatch {
         });
     }
     async dispatch(event) {
-        log.debug("Received event:", JSON.stringify(event, null, 4));
+        log.debug("Received event:", JSON.stringify(event, redactSecrets, 4));
         if (event && event.path) {
             // api gateway format v1
             this.lowercaseHeaders(event);
