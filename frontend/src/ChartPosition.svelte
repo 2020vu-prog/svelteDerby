@@ -11,7 +11,8 @@
         axios,
     } from "#src/stores.js";
     import { push, pop, replace } from "svelte-spa-router";
-    import { onMount } from "svelte";
+    import { onMount, tick } from "svelte";
+    import { querystring } from "#src/routes/routerStores.js";
     import { db } from "#src/eventDb.js";
     import {
         participantValid,
@@ -34,12 +35,15 @@
 
     var submitDisabled = false;
     var submitSpinning = false;
+    var submitFocused = false;
 
     var mounted = false;
     onMount(async () => {
         mounted = true;
         resetForm();
         await refreshChartFromDb();
+        await tick();
+        focusClickedField();
         await refreshStandingFromDb();
     });
     $: {
@@ -52,6 +56,16 @@
             posForm.A.select.disabled = !$canEditChartPosition;
         if (posForm.B.select)
             posForm.B.select.disabled = !$canEditChartPosition;
+    }
+    // Start on the slot clicked in the chart (clickedOn=12B), unless it already
+    // has a car. Links that name no slot (Place1, or none at all) mean A.
+    function focusClickedField() {
+        const clickedOn = new URLSearchParams($querystring).get("clickedOn");
+        const { carNumber, input } =
+            posForm[clickedOn?.endsWith("B") ? "B" : "A"];
+        if (!carNumber) {
+            input?.focus();
+        }
     }
     const refreshChartFromDb = async (trigger) => {
         log.debug("refreshChartFromDb data:", trigger);
@@ -205,11 +219,17 @@
         }
     }
 
-    const changeFocus = (carNumber, seedIdentifier) => {
+    const changeFocus = async (carNumber, seedIdentifier) => {
         log.debug("changeFocus ", seedIdentifier, " ", carNumber);
         if (participantFocusCompletion(carNumber)) {
             if (seedIdentifier == "A") {
                 posForm.B.input.focus();
+            } else if (seedIdentifier == "B") {
+                // SpinnerButton focuses when this turns true, so reset it first
+                // to focus again after a correction.
+                submitFocused = false;
+                await tick();
+                submitFocused = true;
             }
         }
     };
@@ -260,7 +280,7 @@
                         bind:this={posForm.A.input}
                         bind:value={posForm.A.carNumber}
                         placeholder="Car Number 1"
-                        on:keyup={() => {
+                        on:input={() => {
                             changeFocus(posForm.A.carNumber, "A");
                         }}
                         disabled
@@ -293,7 +313,7 @@
                         bind:this={posForm.B.input}
                         bind:value={posForm.B.carNumber}
                         placeholder="Car Number 2"
-                        on:keyup={() => {
+                        on:input={() => {
                             changeFocus(posForm.B.carNumber, "B");
                         }}
                         disabled
@@ -315,6 +335,7 @@
             disabled={submitDisabled}
             onClick={handleSubmit}
             spinning={submitSpinning}
+            focused={submitFocused}
         >
             Update
         </SpinnerButton>

@@ -168,7 +168,7 @@
         return new Promise((resolve) => setTimeout(resolve, ms));
     }
     let carNumberForm = {};
-    function syncAddButton(advanceFocusToSubmit) {
+    async function syncAddButton(advanceFocusToSubmit) {
         if (!mounted) {
             return;
         }
@@ -180,6 +180,10 @@
 
             submitDisabled = false;
             if (advanceFocusToSubmit == true) {
+                // SpinnerButton focuses when this turns true, so reset it first
+                // to focus again after a correction.
+                submitFocused = false;
+                await tick();
                 submitFocused = true;
             }
         } else {
@@ -258,7 +262,7 @@
             placeholder="Lane 1"
             id="cn1"
             bind:this={car1Input}
-            on:keyup={() => {
+            on:input={() => {
                 changeFocus(carNumberForm.car1, "A");
             }}
             disabled={car1Disable}
@@ -275,7 +279,7 @@
             placeholder="Lane 2"
             id="cn2"
             bind:this={car2Input}
-            on:keyup={() => {
+            on:input={() => {
                 changeFocus(carNumberForm.car2, "B");
             }}
             disabled={car2Disable}
