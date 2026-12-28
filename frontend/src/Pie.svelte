@@ -10,7 +10,7 @@
     $: radius = size / 2;
     $: halfCircumference = Math.PI * radius;
     $: pieSize = halfCircumference * (percent / 100);
-    $: dashArray = `0 ${halfCircumference - pieSize} ${pieSize}`;
+    $: dashArray = `${pieSize} ${halfCircumference}`;
 </script>
 
 <svg width={size} height={size} viewBox={viewBox}>
@@ -23,6 +23,7 @@
         stroke={fgColor}
         stroke-width={radius}
         stroke-dasharray={dashArray}
+        transform="rotate(-90 {radius} {radius})"
     />
     <text
         x="50%"
