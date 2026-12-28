@@ -18,7 +18,6 @@ const READ_ONLY_ROUTES = new Set([
     "getOrgRoles",
     "listOrgConfig",
     "listOrgEvents",
-    "downloadCsv",
     "getDerbyMainVersion",
     // a lookup of a delegation token, before the claim
     "getDriverDelegationToken",
