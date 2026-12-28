@@ -131,12 +131,56 @@ describe("ChartPosition update against the heat's race", () => {
         await expectSaved(view);
     });
 
-    it("does not ask when a car forfeits", async () => {
-        db.RaceStanding.get.mockResolvedValue(standing(["101", "202"]));
+    it("saves a forfeit without asking when the heat has no race", async () => {
         const { view, selects, update } = await open();
         await fireEvent.change(selects[1], { target: { value: "forfeit" } });
         await update();
         await expectSaved(view);
+    });
+
+    it.each([
+        ["pending", {}, "because of the forfeit or bye. Its cars also can't"],
+        [
+            "complete",
+            { ph1: [0, 1000], ph2: [0, 1000] },
+            "because of the forfeit or bye, regardless of the race's result.",
+        ],
+    ])(
+        "asks when a car in a %s race forfeits",
+        async (state, results, text) => {
+            db.RaceStanding.get.mockResolvedValue(
+                standing(["101", "202"], results)
+            );
+            const { view, selects, update } = await open();
+            await fireEvent.change(selects[1], {
+                target: { value: "forfeit" },
+            });
+            await update();
+
+            const dialog = await view.findByRole("dialog");
+            expect(dialog).toHaveTextContent(
+                `a ${state} race standing with cars 101 and 202, but you are marking 202 as forfeited.`
+            );
+            expect(dialog).toHaveTextContent(text);
+            expect(dialog).not.toHaveTextContent("result will be reapplied");
+            expect(post).not.toHaveBeenCalled();
+            await fireEvent.click(
+                view.getByRole("button", { name: "Update anyway" })
+            );
+            await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+            expect(post.mock.calls[0][1].pos.B.status).toBe("forfeit");
+        }
+    );
+
+    it("shows a forfeit together with a changed car", async () => {
+        db.RaceStanding.get.mockResolvedValue(standing(["101", "202"]));
+        const { view, first, selects, update } = await open();
+        await setCar(first, "303");
+        await fireEvent.change(selects[1], { target: { value: "forfeit" } });
+        await update();
+        expect(await view.findByRole("dialog")).toHaveTextContent(
+            "setting the chart to 303 and 202 (forfeit)."
+        );
     });
 
     it("asks first, and saves nothing on cancel", async () => {

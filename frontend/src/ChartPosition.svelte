@@ -208,19 +208,31 @@
         await refreshStandingFromDb();
         if (!rsFromDexie || rsFromDexie.isDeleted) return null;
 
-        const clean = (cars) => cars.map((car) => String(car ?? "").trim());
-        const chartCars = clean(
-            ["A", "B"].map((ab) =>
-                // The backend keeps the saved car of a slot missing from req.
-                req.pos[ab]
-                    ? req.pos[ab].ptcp
-                    : bposFromDexie?.getPtcpNumber(ab)
-            )
+        const clean = (car) => String(car ?? "").trim();
+        // The backend keeps the saved value of a slot missing from req.
+        const slots = ["A", "B"].map(
+            (ab) => req.pos[ab] || bposFromDexie?.getPtcpObject(ab) || {}
         );
-        const raceCars = clean(rsFromDexie.carNumbers || []);
-        if ([...chartCars].sort().join() === [...raceCars].sort().join()) {
-            return null;
-        }
+        const hasStatus = (slot, status) =>
+            slot.status === status || slot.disp === status;
+        const chartCars = slots.map((slot) => clean(slot.ptcp));
+        const raceCars = (rsFromDexie.carNumbers || []).map(clean);
+        const forfeits = chartCars.filter((_, i) =>
+            hasStatus(slots[i], "forfeit")
+        );
+        const sameCars =
+            [...chartCars].sort().join() === [...raceCars].sort().join();
+        // A forfeit advances the other car but leaves the race in place.
+        if (sameCars && !forfeits.length) return null;
+
+        // Mirrors BracketPos.isReadyToCedeUncontested: the backend advances a car
+        // without a race once both slots are known and one is a forfeit or bye.
+        const isUncontested = (slot) =>
+            hasStatus(slot, "forfeit") || hasStatus(slot, "bye");
+        const uncontested =
+            slots.some(isUncontested) &&
+            slots.every((slot) => isUncontested(slot) || clean(slot.ptcp));
+
         let raceState = "pending";
         if (rsFromDexie.isComplete()) {
             raceState = "complete";
@@ -239,6 +251,9 @@
             raceCars: markChanged(raceCars, chartCars),
             raceState,
             deleteSteps,
+            sameCars,
+            forfeits,
+            uncontested,
         };
     }
     // Flags the cars that have no counterpart in the other list, in any order.
@@ -353,18 +368,34 @@
             {#each mismatch.raceCars as { car, changed }, i}
                 {i ? " and " : ""}{#if changed}<strong class="text-danger"
                         >{car}</strong
-                    >{:else}{car}{/if}{/each}, but you are setting the chart to
-            {#each mismatch.chartCars as { car, changed }, i}
-                {i ? " and " : ""}{#if changed}<strong class="text-success"
-                        >{car}</strong
-                    >{:else}{car}{/if}{/each}.
+                    >{:else}{car}{/if}{/each}, but you are
+            {#if mismatch.sameCars}
+                marking <strong class="text-danger"
+                    >{mismatch.forfeits.join(" and ")}</strong
+                > as forfeited.
+            {:else}
+                setting the chart to
+                {#each mismatch.chartCars as { car, changed }, i}
+                    {i ? " and " : ""}{#if changed}<strong class="text-success"
+                            >{car}</strong
+                        >{:else}{car}{/if}{#if mismatch.forfeits.includes(car)}{" (forfeit)"}{/if}{/each}.
+            {/if}
         </p>
         <p>
-            Updating won't change that race standing, and this heat can't get a
-            new one while it exists.
+            {#if mismatch.uncontested}
+                Updating won't change that race standing, but a car will advance
+                because of the forfeit or bye{mismatch.raceState === "complete"
+                    ? ", regardless of the race's result"
+                    : ""}.
+            {:else}
+                Updating won't change that race standing, and this heat can't
+                get a new one while it exists.
+            {/if}
             {#if mismatch.raceState === "complete"}
-                Its result will be reapplied, which can leave an empty position
-                later in the chart.
+                {#if !mismatch.uncontested}
+                    Its result will be reapplied, which can leave an empty
+                    position later in the chart.
+                {/if}
             {:else if $raceConfig.pendingRule === "1Pair"}
                 Its cars also can't be paired in another race until it is
                 completed or deleted.
