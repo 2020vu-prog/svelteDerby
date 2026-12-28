@@ -32,3 +32,10 @@ if (!Element.prototype.animate) {
         return animation;
     };
 }
+
+// jsdom has no matchMedia, which svelte/motion reads on import to look up the
+// prefers-reduced-motion setting. No query matches here.
+if (!window.matchMedia) {
+    window.matchMedia = (query) =>
+        Object.assign(new EventTarget(), { matches: false, media: query });
+}
