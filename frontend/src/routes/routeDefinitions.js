@@ -169,7 +169,10 @@ const routeDefinitions = [
         path: "/driverProfile",
         component: "DriverProfileList",
         permission: RoutePermission.ANONYMOUS,
-        menu: generalMenu("My Drivers", 65, { requiresEvent: true }),
+        menu: generalMenu("My Drivers", 65, {
+            requiresEvent: true,
+            visible: ({ hasMyDrivers }) => Boolean(hasMyDrivers),
+        }),
     },
     {
         id: "driverProfileEdit",

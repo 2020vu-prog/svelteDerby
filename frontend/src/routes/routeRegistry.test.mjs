@@ -191,10 +191,26 @@ test("anonymous users only receive general event menus", () => {
             "Pending Races",
             "Charts",
             "Watch Different Event",
-            "My Drivers",
             "Preferences & Sharing",
             "Logout [user@example.com]",
         ]
+    );
+});
+
+test("My Drivers is only in the menu when a driver is assigned", () => {
+    const labels = (overrides) =>
+        getMenuItems(
+            routeRegistry,
+            MenuSection.GENERAL,
+            context([], overrides),
+            canAccessRoute
+        ).map((item) => item.text);
+    assert.ok(labels({ hasMyDrivers: true }).includes("My Drivers"));
+    assert.ok(!labels({ hasMyDrivers: false }).includes("My Drivers"));
+    // hiding the entry does not block the page
+    assert.equal(
+        canAccessRoute(routeRegistry.match("/driverProfile"), context([])),
+        true
     );
 });
 
