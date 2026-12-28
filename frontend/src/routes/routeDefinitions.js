@@ -206,7 +206,7 @@ const routeDefinitions = [
         id: "eventInfo",
         path: "/eventInfo",
         component: "EventInfoPage",
-        permission: RoutePermission.PUBLIC,
+        permission: RoutePermission.ANONYMOUS,
         menu: generalMenu("Event Info & Sharing", 75),
     },
     {

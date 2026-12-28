@@ -175,8 +175,10 @@ test("route access follows named role permissions", () => {
     );
 });
 
-test("event info is public", () => {
+test("event info is open to everyone once roles have loaded", () => {
     const eventInfo = routeRegistry.match("/eventInfo");
+    assert.equal(getRequiredPermission(eventInfo), RoutePermission.ANONYMOUS);
+    // not logged in
     assert.equal(canAccessRoute(eventInfo, {}), true);
 });
 
