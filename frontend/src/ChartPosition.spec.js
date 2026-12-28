@@ -33,7 +33,10 @@ vi.mock("#src/stores.js", async () => {
             orgIz: "org",
             baseUrl: "/api",
         }),
-        driverMap: writable({}),
+        driverMap: writable({
+            101: { name: "Alice" },
+            202: { name: "Bob" },
+        }),
         doRefreshBlocks: writable(0),
         pushMessage: vi.fn(),
         axios: writable({ post: vi.fn() }),
@@ -62,7 +65,7 @@ const standing = (cn, extra) => ({
     ...extra,
 });
 
-describe("ChartPosition update against the heat's race", () => {
+describe("ChartPosition", () => {
     let post;
 
     beforeEach(() => {
@@ -106,6 +109,24 @@ describe("ChartPosition update against the heat's race", () => {
         expect(post).toHaveBeenCalledTimes(1);
         expect(view.queryByRole("dialog")).toBeNull();
     }
+
+    it.each([
+        [0, "Alice", "Bob"],
+        [1, "Bob", "Alice"],
+    ])("hides the driver name of slot %i on a bye", async (i, name, other) => {
+        const { view, selects } = await open();
+        const choose = (value) =>
+            fireEvent.change(selects[i], { target: { value } });
+        expect(view.getByText(name)).toBeInTheDocument();
+        await choose("forfeit");
+        expect(view.getByText(name)).toBeInTheDocument();
+        await choose("bye");
+        expect(view.queryByText(name)).toBeNull();
+        expect(view.getByText(other)).toBeInTheDocument();
+        // The car number is kept, so the name returns with it.
+        await choose("ptcp");
+        expect(view.getByText(name)).toBeInTheDocument();
+    });
 
     it("saves without asking when the heat has no race", async () => {
         const { view, first, update } = await open();

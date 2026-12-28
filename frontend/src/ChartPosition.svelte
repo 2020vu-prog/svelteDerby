@@ -459,7 +459,9 @@
                         }}
                         disabled
                     />
-                    <p>{getDriverName(posForm.A.carNumber)}</p>
+                    {#if posForm.A.seedType !== "bye"}
+                        <p>{getDriverName(posForm.A.carNumber)}</p>
+                    {/if}
                 </div>
             </div>
         </div>
@@ -493,7 +495,9 @@
                         disabled
                     />
 
-                    <p>{getDriverName(posForm.B.carNumber)}</p>
+                    {#if posForm.B.seedType !== "bye"}
+                        <p>{getDriverName(posForm.B.carNumber)}</p>
+                    {/if}
                 </div>
             </div>
         </div>
