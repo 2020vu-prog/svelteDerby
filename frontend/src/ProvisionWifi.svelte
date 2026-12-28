@@ -48,4 +48,6 @@
     </li>
 </ul>
 
-{@html qrsvg}
+<div style="max-width: 400px; margin-left: auto; margin-right: auto;">
+    {@html qrsvg}
+</div>
