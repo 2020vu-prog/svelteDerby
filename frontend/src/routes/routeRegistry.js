@@ -17,6 +17,7 @@ const { RoutePermission } = require("#src/routes/routePermission.js");
  * @property {Object<string, Object<string, string[]>>} [roleMap]
  * @property {string} [userEmail]
  * @property {string} [userId]
+ * @property {boolean} [hasMyDrivers] Whether any driver at the selected event is delegated to the user.
  * @property {string} [orgIz] Explicit organization override for access checks.
  * @property {Object<string, string|null>} [params] Decoded parameters from the matched route.
  * @property {RouteDefinition} [route]
@@ -226,6 +227,9 @@ function getPermissionOrgIz(match, context = {}) {
 /**
  * Builds an ordered menu section from routes visible to the current user.
  *
+ * A menu entry's optional `visible` callback only hides the entry; the route
+ * itself stays reachable, subject to its permission.
+ *
  * @param {RouteRegistry} registry
  * @param {string} section
  * @param {RouteContext} context
@@ -246,6 +250,7 @@ function getMenuItems(registry, section, context, canAccess) {
                 context.raceConfig?.orgIz && context.raceConfig?.orgId
             );
         })
+        .filter(({ menu }) => !menu.visible || menu.visible(context))
         .filter(({ definition }) =>
             canAccess({ definition, params: {} }, context)
         )

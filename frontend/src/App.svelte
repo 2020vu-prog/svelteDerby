@@ -31,6 +31,7 @@
         userExpCountDownSecs,
         userJwtStore,
     } from "#src/stores.js";
+    import { myDrivers } from "#src/myDrivers.js";
     import { onMount } from "svelte";
     import { db, localConfigDb } from "#src/eventDb.js";
     import { sleep, refreshOrgRoles } from "#src/utils.js";
@@ -77,6 +78,7 @@
         roleMap: $roleMap,
         userEmail: $userEmail,
         userId: $userId,
+        hasMyDrivers: $myDrivers.length > 0,
     };
     $: generalMenuMap = getMenuItems(
         routeRegistry,
