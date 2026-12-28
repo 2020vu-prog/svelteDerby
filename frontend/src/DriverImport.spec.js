@@ -1,26 +1,16 @@
 import { render, fireEvent, waitFor, cleanup } from "@testing-library/svelte";
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
-import { readable, writable, get } from "svelte/store";
+import { writable, get } from "svelte/store";
 
 vi.mock("#src/stores.js", () => ({
-    driverMap: writable({}),
     raceConfig: writable({}),
     axios: writable({ post: vi.fn() }),
     pushMessage: vi.fn(),
     theme: writable("blue"),
 }));
 vi.mock("#src/eventDb.js", () => ({ db: {} }));
-vi.mock("svelte-spa-router", () => ({
-    push: vi.fn(),
-    pop: vi.fn(),
-    replace: vi.fn(),
-}));
-vi.mock("#src/routes/frontendPermissions.js", async (importOriginal) => ({
-    ...(await importOriginal()),
-    createPermissionStore: () => readable(true),
-}));
 
-import DriverAdd from "#src/DriverAdd.svelte";
+import DriverImport from "#src/DriverImport.svelte";
 import { axios, raceConfig, pushMessage } from "#src/stores.js";
 
 // The Driver CSV upload: the file is read as text, a leading BOM is stripped, the
@@ -30,11 +20,8 @@ import { axios, raceConfig, pushMessage } from "#src/stores.js";
 const HEADER = "CarNumber,ShortName,Sponsor,Notes,MaintainerHashes";
 
 async function uploadCsv(text) {
-    const view = render(DriverAdd, { params: {} });
-    await fireEvent.click(
-        // the "Upload" button under the "Driver CSV" heading
-        view.getAllByRole("button", { name: "Upload" })[0]
-    );
+    const view = render(DriverImport);
+    await fireEvent.click(view.getByRole("button", { name: "CSV" }));
     const input = view.container.querySelector("#driverJsonFileTag");
     const file = new File([text], "drivers.csv", { type: "text/csv" });
     await fireEvent.change(input, { target: { files: [file] } });

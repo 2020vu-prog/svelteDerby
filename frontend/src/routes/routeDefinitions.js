@@ -178,12 +178,6 @@ const routeDefinitions = [
         permission: RoutePermission.ANONYMOUS,
     },
     {
-        id: "downloadCsv",
-        path: "/downloadCsv",
-        component: "DownloadCsv",
-        permission: RoutePermission.ANONYMOUS,
-    },
-    {
         id: "eventSelection",
         path: "/eventSelection/:orgIz",
         component: "EventSelection",
@@ -207,6 +201,13 @@ const routeDefinitions = [
         component: "EventAdd",
         permission: RoutePermission.POWER,
         permissionOrgIz: ({ params }) => params.orgIz,
+    },
+    {
+        id: "eventInfo",
+        path: "/eventInfo",
+        component: "EventInfoPage",
+        permission: RoutePermission.ANONYMOUS,
+        menu: generalMenu("Event Info & Sharing", 75),
     },
     {
         id: "history",
@@ -255,7 +256,7 @@ const routeDefinitions = [
         path: "/preferences",
         component: "PreferencesPage",
         permission: RoutePermission.PUBLIC,
-        menu: generalMenu("Preferences & Sharing", 70, {
+        menu: generalMenu("Preferences", 70, {
             requiresEvent: false,
         }),
     },

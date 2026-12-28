@@ -175,6 +175,26 @@ test("route access follows named role permissions", () => {
     );
 });
 
+test("event info is open to everyone once roles have loaded", () => {
+    const eventInfo = routeRegistry.match("/eventInfo");
+    assert.equal(getRequiredPermission(eventInfo), RoutePermission.ANONYMOUS);
+    // not logged in
+    assert.equal(canAccessRoute(eventInfo, {}), true);
+});
+
+test("event info is not in the menu until an event is selected", () => {
+    // the raceConfig a browser starts with
+    const raceConfig = { orgName: "", orgId: "", baseUrl: "/app" };
+    const labels = getMenuItems(
+        routeRegistry,
+        MenuSection.GENERAL,
+        context([RoleName.POWER], { raceConfig }),
+        canAccessRoute
+    ).map((item) => item.text);
+    assert.ok(labels.includes("Watch Different Event"));
+    assert.ok(!labels.includes("Event Info & Sharing"));
+});
+
 test("anonymous users only receive general event menus", () => {
     const items = getMenuItems(
         routeRegistry,
@@ -192,7 +212,8 @@ test("anonymous users only receive general event menus", () => {
             "Charts",
             "Watch Different Event",
             "My Drivers",
-            "Preferences & Sharing",
+            "Preferences",
+            "Event Info & Sharing",
             "Logout [user@example.com]",
         ]
     );
