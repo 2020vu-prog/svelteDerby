@@ -386,7 +386,7 @@
     Play Walkup:
     <input class="big" type="checkbox" bind:checked={$playWalkup} />
 </label>
-<label>
+<label class="test-track">
     Test track:
     <select bind:value={testTrackValue}>
         <option value="">Next participant’s track</option>
@@ -453,6 +453,12 @@
 </details>
 
 <style>
+    /* Long track names would otherwise widen the page on a phone. */
+    .test-track,
+    .test-track select {
+        max-width: 100%;
+    }
+
     .walkup-log {
         margin-top: 0.75rem;
     }
