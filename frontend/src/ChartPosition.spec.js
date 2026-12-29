@@ -1,4 +1,10 @@
-import { render, fireEvent, waitFor, cleanup } from "@testing-library/svelte";
+import {
+    render,
+    fireEvent,
+    waitFor,
+    within,
+    cleanup,
+} from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { get } from "svelte/store";
 
@@ -10,15 +16,20 @@ vi.mock("svelte-spa-router", () => ({
 vi.mock("#src/routes/frontendPermissions.js", async () => {
     const { writable } = await import("svelte/store");
     const canDeleteStanding = writable(true);
+    const canDeleteBlocks = writable(true);
+    const stores = {
+        CAN_DELETE_STANDING: canDeleteStanding,
+        CAN_DELETE_BLOCKS: canDeleteBlocks,
+    };
     return {
         canDeleteStanding,
+        canDeleteBlocks,
         createPermissionStore: (permission) =>
-            permission === "CAN_DELETE_STANDING"
-                ? canDeleteStanding
-                : writable(true),
+            stores[permission] || writable(true),
         RoutePermission: {
             CHART_POSITION: "CHART_POSITION",
             CAN_DELETE_STANDING: "CAN_DELETE_STANDING",
+            CAN_DELETE_BLOCKS: "CAN_DELETE_BLOCKS",
         },
     };
 });
@@ -41,6 +52,8 @@ vi.mock("#src/stores.js", async () => {
         pushMessage: vi.fn(),
         axios: writable({ post: vi.fn() }),
         theme: writable("blue"),
+        nextOnBlockKey: writable(""),
+        racePhaseMap: writable({}),
     };
 });
 vi.mock("#src/utils.js", () => ({
@@ -52,8 +65,17 @@ vi.mock("#src/RaceStanding.svelte", async () => ({
 }));
 
 import ChartPosition from "#src/ChartPosition.svelte";
-import { axios, raceConfig } from "#src/stores.js";
-import { canDeleteStanding } from "#src/routes/frontendPermissions.js";
+import {
+    axios,
+    nextOnBlockKey,
+    pushMessage,
+    racePhaseMap,
+    raceConfig,
+} from "#src/stores.js";
+import {
+    canDeleteBlocks,
+    canDeleteStanding,
+} from "#src/routes/frontendPermissions.js";
 import { db } from "#src/eventDb.js";
 import { pop } from "svelte-spa-router";
 
@@ -65,6 +87,11 @@ const standing = (cn, extra) => ({
     ...extra,
 });
 
+function setBlocks(rs) {
+    racePhaseMap.set(rs ? { 55: { SK: "55", rs } } : {});
+    nextOnBlockKey.set(rs ? "55" : "");
+}
+
 describe("ChartPosition", () => {
     let post;
 
@@ -72,6 +99,8 @@ describe("ChartPosition", () => {
         vi.clearAllMocks();
         post = get(axios).post;
         canDeleteStanding.set(true);
+        canDeleteBlocks.set(true);
+        setBlocks(null);
         raceConfig.update((config) => ({ ...config, pendingRule: "1Race" }));
         post.mockResolvedValue({ data: {} });
         db.RaceStanding.get.mockResolvedValue(undefined);
@@ -285,23 +314,115 @@ describe("ChartPosition", () => {
         expect(texts("strong.text-success")).toEqual(added);
     });
 
-    it("lists the deletes needed for each state", async () => {
-        expect(await openDialog()).not.toHaveTextContent("deletes");
-        cleanup();
-        expect(await openDialog({ ph1 })).toHaveTextContent(
-            "2 deletes (A phase, then pending race)"
+    const deleteButtons = (dialog) =>
+        [...dialog.querySelectorAll("li button")].map((el) =>
+            el.textContent.trim()
         );
-        cleanup();
-        expect(await openDialog({ ph1, ph2 })).toHaveTextContent(
-            "3 deletes (B phase, then A phase, then pending race)"
-        );
+    const button = (dialog, name) =>
+        within(dialog).getByRole("button", { name });
+
+    it.each([
+        [{}, null, [["/deleteRaceStanding", "chart-1:1", "Pending"]]],
+        [{}, "chart-1:2", [["/deleteRaceStanding", "chart-1:1", "Pending"]]],
+        [
+            { ph1 },
+            "chart-1:1",
+            [
+                ["/deleteRacePhase", "55", "Blocks"],
+                ["/deleteRaceStanding", "chart-1:1", "A-Phase"],
+                ["/deleteRaceStanding", "chart-1:1", "Pending"],
+            ],
+        ],
+        [
+            { ph1, ph2 },
+            null,
+            [
+                ["/deleteRaceStanding", "chart-1:1", "B-Phase"],
+                ["/deleteRaceStanding", "chart-1:1", "A-Phase"],
+                ["/deleteRaceStanding", "chart-1:1", "Pending"],
+            ],
+        ],
+    ])(
+        "deletes step by step, then updates (results %j, blocks %s)",
+        async (results, blocks, steps) => {
+            setBlocks(blocks);
+            const dialog = await openDialog(results);
+            expect(deleteButtons(dialog)).toHaveLength(steps.length);
+
+            for (const [i, [endpoint, SK, tgtName]] of steps.entries()) {
+                expect(button(dialog, "Update anyway")).toBeEnabled();
+                const [first, ...later] = dialog.querySelectorAll("li button");
+                later.forEach((el) => expect(el).toBeDisabled());
+                await fireEvent.click(first);
+                await waitFor(() =>
+                    expect(deleteButtons(dialog)).toHaveLength(
+                        steps.length - i - 1
+                    )
+                );
+                expect(post).toHaveBeenCalledTimes(i + 1);
+                expect(post).toHaveBeenLastCalledWith(
+                    `/api${endpoint}`,
+                    expect.objectContaining({ orgId: "event1", SK, tgtName })
+                );
+            }
+
+            expect(dialog).not.toHaveTextContent("If you update anyway");
+            await fireEvent.click(button(dialog, "Update"));
+            await waitFor(() => expect(pop).toHaveBeenCalledTimes(1));
+            expect(post).toHaveBeenCalledTimes(steps.length + 1);
+            expect(post.mock.lastCall[0]).toBe("/api/addChartPosition");
+            expect(post.mock.lastCall[1].pos.A.ptcp).toBe("303");
+        }
+    );
+
+    it("deletes a race once when clicked twice", async () => {
+        const dialog = await openDialog();
+        const first = dialog.querySelector("li button");
+        fireEvent.click(first);
+        fireEvent.click(first);
+        await waitFor(() => expect(deleteButtons(dialog)).toEqual([]));
+        expect(post).toHaveBeenCalledTimes(1);
     });
 
-    it("does not tell users to delete without permission", async () => {
+    it.each([
+        ["reports an error", () => ({ data: { error: "Invalid request" } })],
+        ["fails", () => Promise.reject(new Error("offline"))],
+    ])("keeps the step when a delete %s", async (_, respond) => {
+        post.mockImplementation(async () => respond());
+        const dialog = await openDialog();
+        await fireEvent.click(button(dialog, "Delete the pending race"));
+        await waitFor(() =>
+            expect(button(dialog, "Delete the pending race")).toBeEnabled()
+        );
+        expect(button(dialog, "Update anyway")).toBeEnabled();
+        expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers only the deletes the user may do", async () => {
+        setBlocks("chart-1:1");
         canDeleteStanding.set(false);
-        const dialog = await openDialog({ ph1 });
+        let dialog = await openDialog({ ph1 });
+        expect(deleteButtons(dialog)).toEqual([
+            "Delete the race on the blocks",
+        ]);
         expect(dialog).toHaveTextContent("ask someone who does");
-        expect(dialog).not.toHaveTextContent("race standing below");
+        cleanup();
+
+        canDeleteStanding.set(true);
+        canDeleteBlocks.set(false);
+        dialog = await openDialog();
+        expect(deleteButtons(dialog)).toEqual(["Delete the pending race"]);
+        expect(button(dialog, "Delete the pending race")).toBeDisabled();
+    });
+
+    it("can be saved again after the backend reports an error", async () => {
+        post.mockResolvedValue({ data: { error: "Pending already exists" } });
+        const { update } = await open();
+        await update();
+        await waitFor(() => expect(pushMessage).toHaveBeenCalledTimes(1));
+        await update();
+        await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+        expect(pop).not.toHaveBeenCalled();
     });
 
     it("saves once when the user confirms", async () => {

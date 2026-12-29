@@ -42,6 +42,27 @@ test("DdbUtils dispatches low-level DynamoDB queries with QueryCommand", async (
     });
 });
 
+test("DdbUtils reads consistently where a pending race may just have changed", async () => {
+    const ddbClient = {
+        send: jest.fn().mockResolvedValue({ Items: [], Count: 0 }),
+    };
+    const ddbUtils = new DdbUtils(
+        ddbClient,
+        { send: jest.fn() },
+        { send: jest.fn() }
+    );
+
+    await ddbUtils.ddbQueryPkSk("event:RS", "standing");
+    await ddbUtils.ddbQueryPkSk("event:RS", "standing", undefined, {
+        consistentRead: true,
+    });
+    await ddbUtils.ddbQueryRsAlreadyPending({ orgId: "event", cn: ["1", "2"] });
+
+    expect(
+        ddbClient.send.mock.calls.map(([{ input }]) => input.ConsistentRead)
+    ).toEqual([undefined, true, true]);
+});
+
 test("TmpCache consumes the v3 S3 response body explicitly", async () => {
     const s3Client = {
         send: jest.fn().mockResolvedValue({

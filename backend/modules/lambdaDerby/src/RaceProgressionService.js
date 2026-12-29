@@ -283,7 +283,10 @@ class RaceProgressionService {
         //TODO: override RS add to use bracketPos SK for RS SK
         return await this.ddbUtils.ddbQueryPkSk(
             `${bracketPos.orgId}:RS`,
-            bracketPos.SK
+            bracketPos.SK,
+            undefined, // default table
+            // The chart page can delete the race just before updating the heat.
+            { consistentRead: true }
         );
     }
 

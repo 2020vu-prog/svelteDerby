@@ -9,6 +9,8 @@
         doRefreshBlocks,
         pushMessage,
         axios,
+        nextOnBlockKey,
+        racePhaseMap,
     } from "#src/stores.js";
     import { push, pop, replace } from "svelte-spa-router";
     import { onMount, tick } from "svelte";
@@ -42,6 +44,9 @@
     const canDeleteStanding = createPermissionStore(
         RoutePermission.CAN_DELETE_STANDING
     );
+    const canDeleteBlocks = createPermissionStore(
+        RoutePermission.CAN_DELETE_BLOCKS
+    );
 
     var submitDisabled = false;
     var submitSpinning = false;
@@ -52,6 +57,8 @@
     // dialog still shows it while fading out.
     var mismatch = null;
     var mismatchOpen = false;
+    var deleting = false;
+    $: nextStep = mismatch?.deleteSteps.find((step) => !step.done);
 
     var mounted = false;
     onMount(async () => {
@@ -239,17 +246,36 @@
         } else if (rsFromDexie.phase1Results || rsFromDexie.phase2Results) {
             raceState = "partially complete";
         }
-        // The race's menu deletes one of these at a time, in this order.
+        const onBlocks =
+            $racePhaseMap[$nextOnBlockKey]?.rs === rsFromDexie.classKey;
+        // The backend only accepts the standing's deletes in this order.
+        const standingStep = (label, tgtName) => ({
+            label,
+            tgtName,
+            endpoint: "/deleteRaceStanding",
+            SK: rsFromDexie.classKey,
+            allowed: $canDeleteStanding,
+        });
         const deleteSteps = [
-            rsFromDexie.phase2Results && "B phase",
-            rsFromDexie.phase1Results && "A phase",
-            "pending race",
+            onBlocks && {
+                label: "race on the blocks",
+                tgtName: "Blocks",
+                endpoint: "/deleteRacePhase",
+                SK: $nextOnBlockKey,
+                allowed: $canDeleteBlocks,
+            },
+            rsFromDexie.phase2Results &&
+                standingStep("B phase result", "B-Phase"),
+            rsFromDexie.phase1Results &&
+                standingStep("A phase result", "A-Phase"),
+            standingStep("pending race", "Pending"),
         ].filter(Boolean);
         return {
             req,
             chartCars: markChanged(chartCars, raceCars),
             raceCars: markChanged(raceCars, chartCars),
             raceState,
+            onBlocks,
             deleteSteps,
             sameCars,
             forfeits,
@@ -269,6 +295,33 @@
     function closeMismatch() {
         mismatchOpen = false;
     }
+    async function runDeleteStep(step) {
+        if (deleting) return;
+        deleting = true;
+        try {
+            const { data } = await $axios.post(
+                $raceConfig.baseUrl + step.endpoint,
+                {
+                    orgId: $raceConfig.orgId,
+                    orgIz: $raceConfig.orgIz,
+                    SK: step.SK,
+                    tgtName: step.tgtName,
+                    reason: "Changing the chart position",
+                }
+            );
+            if (data.error) {
+                pushMessage({ text: data.error, type: "error" });
+            } else {
+                step.done = true;
+                mismatch = mismatch;
+            }
+        } catch (err) {
+            // $axios has already shown the error.
+            log.debug("runDeleteStep failed: ", err);
+        } finally {
+            deleting = false;
+        }
+    }
     function confirmMismatch() {
         // The dialog stays clickable while it fades out; only submit once.
         if (!mismatchOpen) return;
@@ -284,6 +337,7 @@
             .then((response) => {
                 log.debug("addChartPosition axios success ", response);
                 if (response.data.error) {
+                    submitSpinning = false;
                     pushMessage({
                         text: response.data.error,
                         type: "error",
@@ -368,7 +422,9 @@
             {#each mismatch.raceCars as { car, changed }, i}
                 {i ? " and " : ""}{#if changed}<strong class="text-danger"
                         >{car}</strong
-                    >{:else}{car}{/if}{/each}, but you are
+                    >{:else}{car}{/if}{/each}{mismatch.onBlocks
+                ? " on the blocks"
+                : ""}, but you are
             {#if mismatch.sameCars}
                 marking <strong class="text-danger"
                     >{mismatch.forfeits.join(" and ")}</strong
@@ -382,51 +438,73 @@
             {/if}
         </p>
         <p>
-            {#if mismatch.uncontested}
-                Updating won't change that race standing, but a car will advance
-                because of the forfeit or bye{mismatch.raceState === "complete"
-                    ? ", regardless of the race's result"
-                    : ""}.
+            {#if nextStep}
+                Usually you should delete the race first, then update:
             {:else}
-                Updating won't change that race standing, and this heat can't
-                get a new one while it exists.
-            {/if}
-            {#if mismatch.raceState === "complete"}
-                {#if !mismatch.uncontested}
-                    Its result will be reapplied, which can leave an empty
-                    position later in the chart.
-                {/if}
-            {:else if $raceConfig.pendingRule === "1Pair"}
-                Its cars also can't be paired in another race until it is
-                completed or deleted.
-            {:else}
-                Its cars also can't be added to any other race until it is
-                completed or deleted.
+                The race is deleted. You can update the chart now.
             {/if}
         </p>
-        {#if $canDeleteStanding}
+        <ol>
+            {#each mismatch.deleteSteps as step}
+                <li class="mb-2">
+                    {#if step.done}
+                        Deleted the {step.label}
+                    {:else if step.allowed}
+                        <Button
+                            color="primary"
+                            disabled={deleting || step !== nextStep}
+                            on:click={() => runDeleteStep(step)}
+                            >Delete the {step.label}</Button
+                        >
+                    {:else}
+                        Delete the {step.label} (you don't have permission, ask someone
+                        who does)
+                    {/if}
+                </li>
+            {/each}
+        </ol>
+        {#if mismatch.raceState === "complete"}
+            <p>Cars that already advanced stay in the chart.</p>
+        {/if}
+        {#if nextStep}
             <p>
-                Usually you should cancel and delete the race standing below
-                first.
-                {#if mismatch.deleteSteps.length > 1}
-                    This takes {mismatch.deleteSteps.length} deletes ({mismatch.deleteSteps.join(
-                        ", then "
-                    )}) and removes its results.
+                <strong>If you update anyway:</strong>
+                {#if mismatch.uncontested}
+                    Updating won't change that race standing, but a car will
+                    advance because of the forfeit or bye{mismatch.raceState ===
+                    "complete"
+                        ? ", regardless of the race's result"
+                        : ""}.
+                {:else}
+                    Updating won't change that race standing, and this heat
+                    can't get a new one while it exists.
                 {/if}
                 {#if mismatch.raceState === "complete"}
-                    Cars that already advanced stay in the chart.
+                    {#if !mismatch.uncontested}
+                        Its result will be reapplied, which can leave an empty
+                        position later in the chart.
+                    {/if}
+                {:else if $raceConfig.pendingRule === "1Pair"}
+                    Its cars also can't be paired in another race until it is
+                    completed or deleted.
+                {:else}
+                    Its cars also can't be added to any other race until it is
+                    completed or deleted.
                 {/if}
-            </p>
-        {:else}
-            <p>
-                Usually the race standing should be deleted first. You don't
-                have permission, so cancel and ask someone who does.
             </p>
         {/if}
     </ModalBody>
     <ModalFooter>
-        <Button color="primary" on:click={closeMismatch}>Cancel</Button>
-        <Button color="danger" on:click={confirmMismatch}>Update anyway</Button>
+        <Button color="secondary" on:click={closeMismatch}>Cancel</Button>
+        {#if nextStep}
+            <Button
+                color="danger"
+                disabled={deleting}
+                on:click={confirmMismatch}>Update anyway</Button
+            >
+        {:else}
+            <Button color="success" on:click={confirmMismatch}>Update</Button>
+        {/if}
     </ModalFooter>
 </Modal>
 
