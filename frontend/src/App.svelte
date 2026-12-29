@@ -12,6 +12,7 @@
     import BottomNav from "#src/BottomNav.svelte";
     import RouteHost from "#src/routes/RouteHost.svelte";
     import HotLoad from "#src/HotLoad.svelte";
+    import EventTitle from "#src/EventTitle.svelte";
     import ElectronTimerRelay from "#src/ElectronTimerRelay.svelte";
     import ElectronRacePhaseRelay from "#src/ElectronRacePhaseRelay.svelte";
     import {
@@ -60,10 +61,10 @@
     };
 
     var visibleMenu = MenuType.NONE;
-    var eventTitlePopoverVisible = false;
+    let titleOpen = false;
 
-    const closeEventTitlePopoverOnEscape = (event) => {
-        if (event.key === "Escape") eventTitlePopoverVisible = false;
+    const closeTitleOnEscape = (event) => {
+        if (event.key === "Escape") titleOpen = false;
     };
     $: {
         if ($userJwtStore && $userExpCountDownSecs == 0) {
@@ -259,12 +260,23 @@
 
     /* Toggle between showing and hiding the navigation menus when the user clicks on the navbar icons or a menu link */
     const menuDisplayChange = (menuTypeSource) => {
-        eventTitlePopoverVisible = false;
+        titleOpen = false;
         if (menuTypeSource == visibleMenu) {
             visibleMenu = MenuType.NONE;
         } else {
             visibleMenu = menuTypeSource;
         }
+    };
+
+    const closeTitle = () => {
+        titleOpen = false;
+    };
+    $: closeTitle($location);
+
+    const toggleTitle = () => {
+        const open = !titleOpen;
+        menuDisplayChange(MenuType.NONE); // closes an open menu
+        titleOpen = open;
     };
 
     const navTo = (menuOption) => {
@@ -329,43 +341,6 @@
         grid-template-columns: minmax(0, 1fr) auto 100px;
     }
 
-    .event-title-button {
-        background: transparent;
-        border: 0;
-        color: inherit;
-        cursor: pointer;
-        font: inherit;
-        min-width: 0;
-        overflow: hidden;
-        padding: 0 1rem 0 0;
-        text-align: left;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .event-title-button:focus-visible {
-        outline: 2px solid white;
-        outline-offset: 2px;
-    }
-
-    .event-title-popover {
-        background-color: #333;
-        border: 0;
-        border-radius: 4px;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-        color: white;
-        cursor: pointer;
-        font: inherit;
-        left: 16px;
-        max-width: calc(100vw - 32px);
-        overflow-wrap: anywhere;
-        padding: 0.5rem 0.75rem;
-        position: absolute;
-        text-align: left;
-        top: calc(100% + 4px);
-        z-index: 30;
-    }
-
     .refresh-control {
         height: 40px;
     }
@@ -374,7 +349,7 @@
 <svelte:window
     on:storage={reloadIfEventChangedElsewhere}
     on:pageshow={onPageShow}
-    on:keydown={closeEventTitlePopoverOnEscape}
+    on:keydown={closeTitleOnEscape}
 />
 
 <ElectronTimerRelay />
@@ -393,27 +368,11 @@
             ? 'has-admin-menu'
             : ''}"
     >
-        <button
-            type="button"
-            class="event-title-button"
-            aria-expanded={eventTitlePopoverVisible}
-            aria-controls="event-title-popover"
-            on:click={() =>
-                (eventTitlePopoverVisible = !eventTitlePopoverVisible)}
-        >
-            {getTitle($raceConfig)}
-        </button>
-        {#if eventTitlePopoverVisible}
-            <button
-                id="event-title-popover"
-                class="event-title-popover"
-                type="button"
-                aria-label="Close full event name"
-                on:click={() => (eventTitlePopoverVisible = false)}
-            >
-                {getTitle($raceConfig)}
-            </button>
-        {/if}
+        <EventTitle
+            title={getTitle($raceConfig)}
+            open={titleOpen}
+            onToggle={toggleTitle}
+        />
         {#if $raceConfig}
             {#key $reRenderHotLoad}
                 <span class="refresh-control">

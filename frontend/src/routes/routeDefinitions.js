@@ -130,7 +130,7 @@ const routeDefinitions = [
         path: "/ManualAnnouncement",
         component: "ManualAnnouncement",
         permission: RoutePermission.CAN_INITIATE_ANNOUNCEMENT,
-        menu: adminMenu("Manual Announcement", 50),
+        menu: adminMenu("Announcements & Notices", 50),
     },
     {
         id: "raceStandingAdd",

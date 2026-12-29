@@ -42,6 +42,9 @@ db.version(17).stores({
 db.version(18).stores({
     LogMessage: "SK",
 });
+db.version(19).stores({
+    EventNotice: "SK",
+});
 
 //export dbTools ;
 export async function dbReset() {

@@ -31,6 +31,7 @@ const EVENT_PARTITION_SUFFIXES = [
     ":Bmd",
     ":Bp",
     ":LogMessage",
+    ":Notice",
     ":PTCP",
     ":RP",
     ":RS",

@@ -5,6 +5,7 @@ const jwt = require("jsonwebtoken");
 const { v4: uuidv4 } = require("uuid");
 
 const { CF, getData, postData } = require("./common.js");
+const { fetchDistRecords } = require("./distHistory.js");
 const { integrationTimestamp, orgId, orgIz } = require("./integrationRun.js");
 
 function getTokenClaims() {
@@ -109,6 +110,45 @@ test("addLogMessage records the integration test Git breadcrumb", async () => {
     expect(received.data.entity.detail.gitBreadcrumb).toEqual(
         integrationGitBreadcrumb
     );
+});
+
+test("an event notice is stored, then deleted", async () => {
+    const text = `Integration notice ${integrationTimestamp}`;
+    const readNotices = async () =>
+        (
+            await fetchDistRecords(
+                (params) => getData(`${CF}/getDist`, { params }),
+                { orgId, orgIz }
+            )
+        )
+            .filter((record) => record.PK === `${orgId}:Notice`)
+            .reverse();
+
+    const added = await postData(`${CF}/addEventNotice`, {
+        orgIz,
+        orgId,
+        text,
+        expiresAt: Date.now() + 3600 * 1000,
+    });
+    expect(added.data.status).toBe("ok");
+
+    const removed = await postData(`${CF}/deleteEventNotice`, {
+        orgIz,
+        orgId,
+        id: added.data.id,
+    });
+    expect(removed.data.status).toBe("ok");
+
+    // Both writes reach viewers through the distribution, in order.
+    let notices = [];
+    for (let i = 0; i < 6 && notices.length < 2; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        notices = await readNotices();
+    }
+    expect(notices.map((n) => [n.SK, n.text, Boolean(n.del)])).toEqual([
+        [added.data.id, text, false],
+        [added.data.id, text, true],
+    ]);
 });
 
 test("getOrgRoles returns roles for the authenticated user", async () => {

@@ -95,15 +95,16 @@ test.describe("announcing", () => {
         await page
             .locator("#announcement")
             .fill("End to end announcement test");
+        await page.getByLabel("Announce over the PA").check();
 
         const [response] = await Promise.all([
             page.waitForResponse((r) =>
                 r.url().includes("/initiateAnnouncement")
             ),
-            page.getByRole("button", { name: "Announce", exact: true }).click(),
+            page.getByRole("button", { name: "Send", exact: true }).click(),
         ]);
 
         expect(response.status()).toBe(200);
-        await expect(page.getByText("Announcement Requested.")).toBeVisible();
+        await expect(page.getByText("Sent to the PA.")).toBeVisible();
     });
 });
