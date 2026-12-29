@@ -46,3 +46,6 @@
 <button on:click={() => announce(RESET_POLLY)}>Reset Polly Bot</button>
 
 <Walkup />
+
+<!-- Lets the end of the page scroll clear of the floating help button. -->
+<div style="height: 130px;"></div>
