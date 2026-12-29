@@ -21,6 +21,7 @@ const BracketPosEid = ":Bp";
 const TimerConfigEid = ":TimerConfig";
 const TimerPbConfigEid = ":TimerPbConfig";
 const LogMessageEid = ":LogMessage";
+const EventNoticeEid = ":Notice";
 const cHelper = (pthis, props, optionalMembers) => {
     //console.log (pthis.constructor.members) ;
 
@@ -865,6 +866,38 @@ entityFactories["LogMessage"] = class LogMessage extends EntityBase {
     }
     get classType() {
         return "LogMessage";
+    }
+    get classKey() {
+        return this.SK;
+    }
+};
+/**
+ * A written notice shown to everyone viewing the event.
+ *
+ * A notice is never edited, only deleted, so until then `at` is when it was
+ * posted and `byH` is who posted it. `expiresAt` (epoch ms) is optional and
+ * separate from TTL: an expired notice is hidden by clients, not removed.
+ */
+entityFactories["EventNotice"] = class EventNotice extends EntityBase {
+    static members = ["text", "expiresAt"];
+    static eid = EventNoticeEid;
+    static canBuild(json) {
+        return json.PK && json.PK.endsWith(EventNoticeEid);
+    }
+
+    constructor(props) {
+        super(props);
+        cHelper(this, props);
+    }
+    preWrite() {
+        super.preWrite();
+        this.PK = this.orgId + EventNoticeEid;
+        if (!this.SK) {
+            this.SK = new Date().getTime() + "";
+        }
+    }
+    get classType() {
+        return "EventNotice";
     }
     get classKey() {
         return this.SK;

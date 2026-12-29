@@ -38,6 +38,8 @@ addPermission(RoutePermission.MANUAL_FINISH_TIME, ["/doApplyFinishTime"]);
 addPermission(RoutePermission.CAN_DELETE_BLOCKS, ["/deleteRacePhase"]);
 addPermission(RoutePermission.CAN_INITIATE_ANNOUNCEMENT, [
     "/initiateAnnouncement",
+    "/addEventNotice",
+    "/deleteEventNotice",
     "/RaceStanding/addTag",
 ]);
 addPermission(RoutePermission.CAN_MANAGE_DISCORD, ["/manageDiscord"]);

@@ -34,6 +34,15 @@ test("registration can manage Spotify", () => {
     );
 });
 
+test("those who can use the PA can also post event notices", () => {
+    const allowed = getNamedRoles().filter((role) =>
+        hasServerRoutePath("Test", [role], "/addEventNotice")
+    );
+    expect(allowed.sort()).toEqual(
+        [RoleName.ANNOUNCER, RoleName.POWER, RoleName.REGISTRATION].sort()
+    );
+});
+
 test("registration can logically delete participants", () => {
     expect(
         hasServerRoutePath(

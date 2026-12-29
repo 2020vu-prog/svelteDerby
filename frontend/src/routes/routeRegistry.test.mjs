@@ -207,7 +207,7 @@ test("admin menus are derived from route permission", () => {
     );
     assert.deepEqual(
         announcerItems.map((item) => item.text),
-        ["Manual Announcement", "PA Info"]
+        ["Announcements & Notices", "PA Info"]
     );
 
     const timerItems = getMenuItems(
@@ -223,7 +223,7 @@ test("admin menus are derived from route permission", () => {
             "Timer Columns",
             "List All Media",
             "Org Users",
-            "Manual Announcement",
+            "Announcements & Notices",
             "PA Info",
             "Spotify",
             "Capture Video",

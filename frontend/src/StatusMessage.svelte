@@ -14,6 +14,7 @@
         error: 10000,
         success: 5000,
         archiveWarning: 3600000,
+        notice: 10000,
     };
 
     $: if ($clearOldStatusMessages) {
@@ -129,6 +130,15 @@
         padding: 1rem;
     }
 
+    .noticeMessage {
+        background: rgb(255, 243, 205);
+        color: black;
+        overflow-wrap: anywhere;
+        /* clear of the floating help button, which would hide words */
+        padding: 1rem 1rem 1rem 5rem;
+        white-space: pre-line;
+    }
+
     .toasty {
         z-index: 50;
     }
@@ -144,6 +154,9 @@
         {/if}
         {#if message.type === "archiveWarning"}
             <p class="archiveWarningMessage">{message.text}</p>
+        {/if}
+        {#if message.type === "notice"}
+            <p class="noticeMessage" role="status">{message.text}</p>
         {/if}
     {/each}
 </div>

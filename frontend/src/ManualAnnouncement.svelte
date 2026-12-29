@@ -1,87 +1,48 @@
 <script>
     import log from "loglevel";
 
+    import MessageEditor from "#src/MessageEditor.svelte";
     import Walkup from "#src/Walkup.svelte";
-    import { raceConfig, pushMessage, driverMap, axios } from "#src/stores.js";
-    import { onMount } from "svelte";
-    import { push, pop, replace } from "svelte-spa-router";
-    async function doAnnounce() {
-        if (!announceText) {
-            return;
-        }
+    import { raceConfig, pushMessage, axios } from "#src/stores.js";
 
-        log.debug(`doAnnounce: ${announceText} `);
+    const RESET_POLLY = "ResetPollyAA466430-D313-488D-A485-22CC00FE84B0";
 
+    async function announce(text) {
         const req = {
             orgId: $raceConfig.orgId,
             orgIz: $raceConfig.orgIz,
-            paMessage: `<speak>${announceText}</speak>`,
+            paMessage: `<speak>${text}</speak>`,
         };
-
-        const endpoint = "/initiateAnnouncement";
-
         try {
-            const response = await $axios.post(
-                $raceConfig.baseUrl + endpoint,
+            await $axios.post(
+                $raceConfig.baseUrl + "/initiateAnnouncement",
                 req
             );
             pushMessage({
                 text: `Announcement Requested.`,
                 type: "success",
             });
-            announceText = "";
         } catch (e) {
             //interceptor handles messaging
             log.debug("axios err:", e);
         }
     }
 
-    async function doTestAnnouncement() {
-        announceText = `Test Announcement at ${nowHHMMMS()}`;
-        await doAnnounce();
-    }
-    async function doResetPolly() {
-        announceText = "ResetPollyAA466430-D313-488D-A485-22CC00FE84B0";
-        await doAnnounce();
-    }
-    function checkTime(i) {
-        return i < 10 ? "0" + i : i;
-    }
-
-    function nowHHMMMS() {
-        var today = new Date(),
-            h = checkTime(today.getHours()),
-            m = checkTime(today.getMinutes()),
-            s = checkTime(today.getSeconds());
-        return h + ":" + m + ":" + s;
-    }
-
-    var announceText = "";
+    const nowHHMMSS = () => new Date().toTimeString().slice(0, 8);
 </script>
 
 <div style="width: 100%; text-align: center;">
-    <h3>Manual Announcement</h3>
+    <h3>Announcements &amp; Notices</h3>
 </div>
-<h4>Plain Text Announcement</h4>
-<form>
-    <label for="announcement">Announcement:</label>
-    <textarea
-        rows="5"
-        type="text"
-        id="announcement"
-        name="announcement"
-        bind:value={announceText}
-        style="width: 100%;"></textarea>
-    <br />
-    <br />
-    <input type="button" value="Announce" on:click={doAnnounce} />
-</form>
+<MessageEditor />
 
 <hr />
 
-<h4>Test Announcement</h4>
+<h4>PA Tools</h4>
 <br />
-<button on:click={doTestAnnouncement}>Test Announcement</button>
-<button on:click={doResetPolly}>Reset Polly Bot</button>
+<button on:click={() => announce(`Test Announcement at ${nowHHMMSS()}`)}
+    >Test Announcement</button
+>
+<button on:click={() => announce(RESET_POLLY)}>Reset Polly Bot</button>
 
 <Walkup />
