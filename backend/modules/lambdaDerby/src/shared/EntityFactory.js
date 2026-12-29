@@ -874,9 +874,12 @@ entityFactories["LogMessage"] = class LogMessage extends EntityBase {
 /**
  * A written notice shown to everyone viewing the event.
  *
- * A notice is never edited, only deleted, so until then `at` is when it was
- * posted and `byH` is who posted it. `expiresAt` (epoch ms) is optional and
- * separate from TTL: an expired notice is hidden by clients, not removed.
+ * A notice is never edited, only tombstoned (`del`). Until then, the fields
+ * EntityBase sets on every write tell when it was posted (`at`) and by whom
+ * (`byH`, a hash of their email); the tombstone overwrites both.
+ *
+ * `expiresAt` (epoch ms) is optional and separate from TTL: an expired notice
+ * is hidden by clients, not removed.
  */
 entityFactories["EventNotice"] = class EventNotice extends EntityBase {
     static members = ["text", "expiresAt"];
