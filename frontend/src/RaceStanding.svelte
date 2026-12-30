@@ -11,12 +11,14 @@
     } from "#src/ui/index.js";
     import ByLine from "#src/ByLine.svelte";
     import CarAndDriver from "#src/CarAndDriver.svelte";
+    import PlacementBadge from "#src/PlacementBadge.svelte";
     import EllipsisButton from "#src/EllipsisButton.svelte";
     import ComponentToolbar from "#src/ComponentToolBar.svelte";
     import { standingsMap, driverMap } from "#src/stores.js";
     import {
         safeGetAt,
         fmtChartPosition,
+        getPlaceLabels,
         getBracketLink,
         hhmmssFmt,
         formatWinTime,
@@ -27,6 +29,7 @@
     export let source = "Unknown";
 
     var chartPosition = "";
+    var places = { header: "", cars: ["", ""] };
     var hhmmss = "";
     var at = standing.at;
     let showToolbar = false;
@@ -35,6 +38,7 @@
         at = standing.at;
         hhmmss = hhmmssFmt(standing.at);
         [chartPosition] = await fmtChartPosition(standing);
+        places = await getPlaceLabels(standing);
     };
     $: {
         log.debug("rp changed:", at);
@@ -90,7 +94,13 @@
             style="padding: 2px; border: 0; border-radius: 0"
         >
             <CardTitle style="align-items: center; padding: 0px 2px">
-                <span on:click={gotoBracket}>{chartPosition}</span>
+                <span on:click={gotoBracket}
+                    >{chartPosition}
+                    <PlacementBadge
+                        label={places.header}
+                        muted={places.forcedSecondHeat}
+                    /></span
+                >
                 <span
                     class="spanRight"
                     style="display: flex; align-items: center; gap: 0.5rem"
@@ -118,6 +128,10 @@
                         at={safeGetAt($driverMap, standing.carNumbers[0])}
                     />
                     <span class="spanRight">
+                        <PlacementBadge
+                            class="bigText"
+                            label={places.cars[0]}
+                        />
                         {#if showTag(1, at)}
                             <Badge pill class="bigText">{showTag(1, at)}</Badge>
                         {/if}
@@ -146,6 +160,10 @@
                         at={safeGetAt($driverMap, standing.carNumbers[1])}
                     />
                     <span class="spanRight">
+                        <PlacementBadge
+                            class="bigText"
+                            label={places.cars[1]}
+                        />
                         {#if showTag(2, at)}
                             <Badge pill class="bigText">{showTag(2, at)}</Badge>
                         {/if}

@@ -5,10 +5,12 @@
         racePhaseMap,
         standingsMap,
     } from "#src/stores.js";
+    import PlacementBadge from "#src/PlacementBadge.svelte";
     import PaInfoDriverCard from "#src/PaInfoDriverCard.svelte";
     import {
         formatWinTime,
         fmtChartPosition,
+        getPlaceLabels,
         getRaceTypeEmoji,
         hhmmssFmt,
         isPendingNeeded,
@@ -21,8 +23,11 @@
         getParticipant,
     } from "#src/paInfo.js";
 
+    const NO_PLACES = { header: "", cars: ["", ""] };
     let nextRaceLabel = "";
     let completedRaceLabel = "";
+    let nextRacePlaces = NO_PLACES;
+    let completedRacePlaces = NO_PLACES;
 
     $: nextRace =
         ($nextOnBlockKey && $racePhaseMap[$nextOnBlockKey]) || undefined;
@@ -31,16 +36,15 @@
     $: setRaceLabel(completedRace, "completed");
 
     async function setRaceLabel(race, target) {
-        if (!race) {
-            if (target === "next") nextRaceLabel = "";
-            else completedRaceLabel = "";
-            return;
+        const [label] = race ? await fmtChartPosition(race) : [""];
+        const places = race ? await getPlaceLabels(race) : NO_PLACES;
+        if (target === "next" && race === nextRace) {
+            nextRaceLabel = label;
+            nextRacePlaces = places;
         }
-
-        const [label] = await fmtChartPosition(race);
-        if (target === "next" && race === nextRace) nextRaceLabel = label;
         if (target === "completed" && race === completedRace) {
             completedRaceLabel = label;
+            completedRacePlaces = places;
         }
     }
 
@@ -74,7 +78,10 @@
             <div>
                 <h2 id="next-on-blocks-heading">Next on Blocks</h2>
                 {#if nextRace}
-                    <div>{nextRaceLabel}</div>
+                    <div>
+                        {nextRaceLabel}
+                        <PlacementBadge label={nextRacePlaces.header} />
+                    </div>
                 {/if}
             </div>
             {#if nextRace}
@@ -112,7 +119,13 @@
             <div>
                 <h2 id="completed-race-heading">Most Recent Finish</h2>
                 {#if completedRace}
-                    <div>{completedRaceLabel}</div>
+                    <div>
+                        {completedRaceLabel}
+                        <PlacementBadge
+                            label={completedRacePlaces.header}
+                            muted={completedRacePlaces.forcedSecondHeat}
+                        />
+                    </div>
                 {/if}
             </div>
             {#if completedRace}
@@ -126,6 +139,7 @@
                     <PaInfoDriverCard
                         lane={lane}
                         carNumber={getCarNumber(completedRace, lane)}
+                        place={completedRacePlaces.cars[lane - 1]}
                         participant={participantFor(completedRace, lane)}
                         isWinner={Boolean(completedRace.isWinner?.(lane, 0))}
                         statuses={getCompletedRaceStatuses(

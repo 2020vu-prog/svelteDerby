@@ -29,52 +29,24 @@ const chartJson = {
 
 afterEach(() => vi.clearAllMocks());
 
-describe("fmtChartPosition annotation", () => {
-    it("appends the heat annotation in parentheses", async () => {
+describe("fmtChartPosition", () => {
+    it("names the bracket and heat, without the heat annotation", async () => {
         bmdGet.mockResolvedValue(bmd);
         bmdJsonGet.mockResolvedValue(chartJson);
 
         const [label] = await fmtChartPosition({ bracketPos: "bmd-1:15" });
 
-        expect(label).toBe("Bracket A -- Heat: 15 (Championship2)");
+        expect(label).toBe("Bracket A -- Heat: 15");
     });
+});
 
-    it("leaves the label alone when the heat has no annotation", async () => {
-        bmdGet.mockResolvedValue(bmd);
-        bmdJsonGet.mockResolvedValue(chartJson);
-
-        for (const heat of ["01", "16", "99"]) {
-            const [label] = await fmtChartPosition({
-                bracketPos: `bmd-1:${heat}`,
-            });
-            expect(label).toBe(`Bracket A -- Heat: ${heat}`);
-        }
-    });
-
-    it("falls back to the plain label when chart JSON is unavailable", async () => {
-        bmdGet.mockResolvedValue(bmd);
-        bmdJsonGet.mockRejectedValue(new Error("no db"));
-
-        const [label] = await fmtChartPosition({ bracketPos: "bmd-1:14" });
-
-        expect(label).toBe("Bracket A -- Heat: 14");
-    });
-
+describe("getChartJson", () => {
     it("shares one chart JSON load across concurrent calls", async () => {
-        bmdGet.mockResolvedValue(bmd);
         bmdJsonGet.mockResolvedValue(chartJson);
 
-        const labels = await Promise.all(
-            ["01", "14", "15"].map((heat) =>
-                fmtChartPosition({ bracketPos: `bmd-1:${heat}` })
-            )
-        );
+        const loads = await Promise.all([1, 2, 3].map(() => getChartJson(bmd)));
 
-        expect(labels.map(([label]) => label)).toEqual([
-            "Bracket A -- Heat: 01",
-            "Bracket A -- Heat: 14 (Championship)",
-            "Bracket A -- Heat: 15 (Championship2)",
-        ]);
+        expect(loads).toEqual([chartJson, chartJson, chartJson]);
         expect(bmdJsonGet).toHaveBeenCalledTimes(1);
     });
 
