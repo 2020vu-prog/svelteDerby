@@ -1,9 +1,12 @@
 <script>
+    import PlacementBadge from "#src/PlacementBadge.svelte";
+
     export let lane;
     export let carNumber;
     export let participant;
     export let statuses = [];
     export let isWinner = false;
+    export let place = "";
 
     $: displayNumber = carNumber ?? "";
     $: displayName = participant?.name || "";
@@ -39,8 +42,9 @@
     {#if displayNotes}
         <div class="notes">{displayNotes}</div>
     {/if}
-    {#if statuses.length}
+    {#if statuses.length || place}
         <div class="statuses" aria-label="Race status">
+            <PlacementBadge class="pa-place" label={place} />
             {#each statuses as status}
                 <span class:winner={status.winner} class="status-badge">
                     {status.label}
@@ -138,6 +142,12 @@
         color: white;
         font-size: 1rem;
         font-weight: 700;
+        padding: 0.25rem 0.65rem;
+    }
+
+    .statuses :global(.pa-place) {
+        font-size: 1rem;
+        line-height: 1.5;
         padding: 0.25rem 0.65rem;
     }
 
