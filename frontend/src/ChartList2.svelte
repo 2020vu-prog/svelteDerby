@@ -69,11 +69,18 @@
         });
     }
 
+    // Charts with any position entered can no longer be filled randomly.
+    // Undefined until loaded, so the dice never flashes on a filled chart.
+    let filledChartIds;
+
     var showExplanation = false;
     async function updateBmds() {
         var updatedBmds = [];
         var rsListFromDexie = await db.RaceStanding.toArray();
         var bpListFromDexie = await db.BracketPos.toArray();
+        filledChartIds = new Set(
+            bpListFromDexie.map((bp) => bp.SK.split(":")[0])
+        );
 
         //Don't show asterisk paragraph by default.
         showExplanation = false;
@@ -245,15 +252,21 @@
 
                         {#if $canAddChart}
                             <span style="display: inline; float: right">
-                                <span
-                                    on:click={(event) => {
-                                        push(`/ChartFill/${bmd.SK}`);
-                                        event.stopPropagation();
-                                    }}
-                                >
-                                    <Icon class="xLargeEdit" icon={faDice} />
-                                </span>
-                                &nbsp; &nbsp;
+                                {#if filledChartIds && !filledChartIds.has(bmd.SK)}
+                                    <span
+                                        data-testid="chart-fill"
+                                        on:click={(event) => {
+                                            push(`/ChartFill/${bmd.SK}`);
+                                            event.stopPropagation();
+                                        }}
+                                    >
+                                        <Icon
+                                            class="xLargeEdit"
+                                            icon={faDice}
+                                        />
+                                    </span>
+                                    &nbsp; &nbsp;
+                                {/if}
                                 <span
                                     on:click={(event) => {
                                         push(`/ChartEdit/${bmd.SK}`);
