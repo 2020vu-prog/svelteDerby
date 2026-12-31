@@ -26,6 +26,7 @@
     import { doRefreshBlocks } from "#src/stores.js";
     import { augmentChartState, getHeatResultParts } from "#src/utils.js";
     import SvgBracketSlot from "#src/chart/svg/SvgBracketSlot.svelte";
+    import { raceOnBlocks } from "#src/racePhaseStatus.js";
     import { chartHeaderLayout } from "#src/chart/svg/chartHeader.js";
     import { printSvgElement } from "#src/chart/svg/printSvg.js";
 
@@ -130,6 +131,11 @@
         $doRefreshBlocks;
         refreshColumnStatuses(chartJson, chartId, baseLayout);
     }
+
+    // Undefined while the heat's column is hidden.
+    $: heatOnBlocks = Object.values(layout.heats).find(
+        (heat) => $raceOnBlocks?.standingKey === `${chartId}:${heat.id}`
+    );
 
     function slotText(state) {
         const value = state.posHtml || "";
@@ -840,6 +846,21 @@
                 </g>
             {/each}
 
+            {#if heatOnBlocks}
+                <!-- Around the heat's own frame, which keeps its status color. -->
+                <g class="blocks-frame">
+                    {#each ["edge", "amber"] as part}
+                        <rect
+                            class={part}
+                            x={heatOnBlocks.x - 4.5}
+                            y={heatOnBlocks.y - 4.5}
+                            width={heatOnBlocks.width + 9}
+                            height={heatOnBlocks.height + 9}
+                        />
+                    {/each}
+                </g>
+            {/if}
+
             {#each Object.values(layout.placements) as placement}
                 <g
                     class="placement"
@@ -1131,6 +1152,18 @@
     .heat-number {
         font-size: 14px;
         font-weight: 700;
+    }
+    .blocks-frame {
+        pointer-events: none;
+    }
+    .blocks-frame rect {
+        fill: none;
+        stroke: #ffc107;
+        stroke-width: 4;
+    }
+    .blocks-frame .edge {
+        stroke: #212529;
+        stroke-width: 6;
     }
     .heat:has(.slot.complete) > rect {
         stroke: gray;

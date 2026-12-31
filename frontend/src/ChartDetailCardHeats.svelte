@@ -2,6 +2,7 @@
     import "#src/Charts.css";
     import { push, pop, replace } from "svelte-spa-router";
     import { carFilter } from "#src/stores";
+    import { raceOnBlocks } from "#src/racePhaseStatus.js";
     export let heats = {};
     export let chartId = "";
     function getState(heat, letter) {
@@ -24,20 +25,25 @@
 {#each Object.keys(heats) as heat}
     {#if isFilterMatch(heat)}
         <div
-            class="overlay {getState(heat, 'A').bracketClass}"
-            on:click={() => {
-                gotoChartPos(heat, "A");
-            }}
+            class="heatRows"
+            class:onBlocks={$raceOnBlocks?.standingKey === `${chartId}:${heat}`}
         >
-            {heat}A {getState(heat, "A").posHtml}
-        </div>
-        <div
-            class="overlay {getState(heat, 'B').bracketClass}"
-            on:click={() => {
-                gotoChartPos(heat, "B");
-            }}
-        >
-            {heat}B {getState(heat, "B").posHtml}
+            <div
+                class="overlay {getState(heat, 'A').bracketClass}"
+                on:click={() => {
+                    gotoChartPos(heat, "A");
+                }}
+            >
+                {heat}A {getState(heat, "A").posHtml}
+            </div>
+            <div
+                class="overlay {getState(heat, 'B').bracketClass}"
+                on:click={() => {
+                    gotoChartPos(heat, "B");
+                }}
+            >
+                {heat}B {getState(heat, "B").posHtml}
+            </div>
         </div>
         <hr />
     {/if}

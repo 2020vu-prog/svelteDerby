@@ -25,13 +25,16 @@ function collectDocumentCss(doc) {
     return css.join("\n");
 }
 
-// Copy of the live chart SVG for printing: no zoom sizing and none of the
-// on-screen column show/hide buttons.
+// Copy of the live chart SVG for printing: no zoom sizing, none of the
+// on-screen column show/hide buttons, and no border around the heat on the
+// blocks, which would soon be out of date on paper.
 export function buildPrintableSvg(svg, baseUrl) {
     const clone = svg.cloneNode(true);
     clone.removeAttribute("style");
     clone.removeAttribute("width");
-    clone.querySelectorAll(".column-control").forEach((el) => el.remove());
+    clone
+        .querySelectorAll(".column-control, .blocks-frame")
+        .forEach((el) => el.remove());
     clone.querySelectorAll("image").forEach((image) => {
         for (const attr of ["href", "xlink:href"]) {
             const value = image.getAttribute(attr);

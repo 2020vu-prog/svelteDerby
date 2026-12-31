@@ -41,3 +41,30 @@ div.phaseOneComplete {
     background: yellow;
     color: black;
 }
+
+/* The race on the blocks. */
+.card.onBlocks {
+    /* Recolors the card's own border; Bootstrap's border-info is !important. */
+    border-color: #ffc107 !important;
+}
+
+div.heatRows.onBlocks {
+    border: 4px solid #ffc107;
+}
+
+div.overlay.onBlocks {
+    /* The thin dark edge keeps the amber apart from the yellow status. */
+    box-shadow:
+        0 0 0 4px #ffc107,
+        0 0 0 5px #212529;
+}
+
+/* A finished phase that no longer counts toward its race. */
+.card.unapplied {
+    border-color: #adb5bd !important;
+}
+
+.card.unapplied > .card-header,
+.card.unapplied > .card-footer {
+    background-color: #6c757d !important;
+}
