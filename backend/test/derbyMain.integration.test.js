@@ -92,6 +92,17 @@ test("addEventConfig refreshes user display names", async () => {
     ).toBeGreaterThanOrEqual(0);
 });
 
+test("addEventConfig rejects an event that already exists", async () => {
+    const received = await postData(`${CF}/addEventConfig`, {
+        orgIz,
+        orgId,
+        lcl1: "true",
+        name: "duplicate event",
+    });
+
+    expect(received.data.error).toMatch(/already exists/i);
+});
+
 test("addLogMessage records the integration test Git breadcrumb", async () => {
     const received = await postData(`${CF}/addLogMessage`, {
         orgIz,

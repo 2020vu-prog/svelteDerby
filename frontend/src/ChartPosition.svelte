@@ -14,6 +14,7 @@
     import { onMount, tick } from "svelte";
     import { querystring } from "#src/routes/routerStores.js";
     import { db } from "#src/eventDb.js";
+    import { ordinal } from "#src/timerColumns.js";
     import {
         participantValid,
         participantFocusCompletion,
@@ -29,6 +30,11 @@
     var bposFromDexie = null;
     var rsFromDexie = null;
     const posForm = { A: {}, B: {} };
+    // A final place (Place1) holds one car, saved under the place's own name
+    // instead of A or B. The form uses its first car for it.
+    $: place = /^Place ?(\d+)$/.exec(params.chartPosition)?.[1];
+    $: slots = place ? ["A"] : ["A", "B"];
+    $: slotKey = (ab) => (place ? params.chartPosition : ab);
     const canEditChartPosition = createPermissionStore(
         RoutePermission.CHART_POSITION
     );
@@ -58,7 +64,7 @@
             posForm.B.select.disabled = !$canEditChartPosition;
     }
     // Start on the slot clicked in the chart (clickedOn=12B), unless it already
-    // has a car. Links that name no slot (Place1, or none at all) mean A.
+    // has a car. Links that name neither slot (Place1, or none at all) mean A.
     function focusClickedField() {
         const clickedOn = new URLSearchParams($querystring).get("clickedOn");
         const { carNumber, input } =
@@ -77,11 +83,14 @@
         if (jsonFromDexie) {
             const entityFactory = new EntityFactory({});
             bposFromDexie = entityFactory.build(jsonFromDexie);
-            ["A", "B"].forEach((ab) => {
-                posForm[ab].carNumber = bposFromDexie.getPtcpNumber(ab);
-                if (bposFromDexie.getPtcpStatus(ab)) {
+            slots.forEach((ab) => {
+                posForm[ab].carNumber = bposFromDexie.getPtcpNumber(
+                    slotKey(ab)
+                );
+                const status = bposFromDexie.getPtcpStatus(slotKey(ab));
+                if (status) {
                     // don't update seedType to null!
-                    posForm[ab].seedType = bposFromDexie.getPtcpStatus(ab);
+                    posForm[ab].seedType = status;
                 }
                 updateInputUI(ab, posForm[ab].seedType);
             });
@@ -126,7 +135,7 @@
         };
 
         var validCount = 0;
-        ["A", "B"].forEach((ab) => {
+        slots.forEach((ab) => {
             // this should probably happen on load
             if (!posForm[ab].seedType) {
                 posForm[ab].seedType = "ptcp";
@@ -164,14 +173,14 @@
                 seedObject.status === "ptcp" // allow empty ptcp (waiting for bracket prgress)
             ) {
                 log.debug("Good seedObject:", seedObject);
-                req.pos[ab] = seedObject;
+                req.pos[slotKey(ab)] = seedObject;
             } else {
                 log.debug("Skip seedObject:", seedObject);
             }
             validCount++;
         });
 
-        if (validCount < 2) {
+        if (validCount < slots.length) {
             return;
         }
 
@@ -222,9 +231,9 @@
     const changeFocus = async (carNumber, seedIdentifier) => {
         log.debug("changeFocus ", seedIdentifier, " ", carNumber);
         if (participantFocusCompletion(carNumber)) {
-            if (seedIdentifier == "A") {
+            if (seedIdentifier == "A" && !place) {
                 posForm.B.input.focus();
-            } else if (seedIdentifier == "B") {
+            } else {
                 // SpinnerButton focuses when this turns true, so reset it first
                 // to focus again after a correction.
                 submitFocused = false;
@@ -256,12 +265,20 @@
     }
 </style>
 
-<h2>Heat: {params.chartPosition}</h2>
+<h2>
+    {#if place}
+        {ordinal(place)} Place
+    {:else}
+        Heat: {params.chartPosition}
+    {/if}
+</h2>
 <form>
     <div class="card">
         <div class="container">
             <div id="seedADiv">
-                <h3>{params.chartPosition}A</h3>
+                {#if !place}
+                    <h3>{params.chartPosition}A</h3>
+                {/if}
                 <select
                     bind:this={posForm.A.select}
                     bind:value={posForm.A.seedType}
@@ -291,7 +308,7 @@
         </div>
     </div>
 
-    <div class="card">
+    <div class="card" style:display={place ? "none" : null}>
         <div class="container">
             <div id="seedBDiv">
                 <h3>{params.chartPosition}B</h3>

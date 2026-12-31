@@ -25,6 +25,10 @@ function build(overrides = {}) {
         copyWith: jest.fn((changes) => ({ copiedWith: changes })),
     };
     const ddbUtils = {
+        addSingleIfAbsent: jest.fn(async (json) => ({
+            status: "ok",
+            entity: json,
+        })),
         ddbQueryPkSk: jest.fn(async () => ({
             paUri: "orgpa",
             defaultTTL: 600,
@@ -204,7 +208,7 @@ describe("addEventConfig", () => {
             TTL: nowSeconds + 600,
         });
         expect(requestContext.setEntityFactory).toHaveBeenCalledTimes(1);
-        expect(ddbUtils.addSingle).toHaveBeenCalledWith({
+        expect(ddbUtils.addSingleIfAbsent).toHaveBeenCalledWith({
             ...newEvent,
             PK: "EventConfig",
             SK: "Org1:Org1.abc",
@@ -218,7 +222,7 @@ describe("addEventConfig", () => {
 
         await service.addEventConfig(event({ ...newEvent, paUri: "mine" }));
 
-        expect(ddbUtils.addSingle.mock.calls[0][0].paUri).toBe("mine");
+        expect(ddbUtils.addSingleIfAbsent.mock.calls[0][0].paUri).toBe("mine");
     });
 
     test("an org without a default ttl gets one day", async () => {
@@ -229,7 +233,7 @@ describe("addEventConfig", () => {
         await service.addEventConfig(event(newEvent));
 
         const nowSeconds = Date.parse("2026-10-03T12:00:00Z") / 1000;
-        expect(ddbUtils.addSingle.mock.calls[0][0].TTL).toBe(
+        expect(ddbUtils.addSingleIfAbsent.mock.calls[0][0].TTL).toBe(
             nowSeconds + 86400
         );
     });
@@ -273,6 +277,34 @@ describe("addEventConfig", () => {
         await service.addEventConfig(event(newEvent));
 
         expect(timerConfigService.addTimerConfig).toHaveBeenCalledTimes(1);
+    });
+
+    test("rejects an event that already exists, without side effects", async () => {
+        const {
+            service,
+            ddbUtils,
+            logUtils,
+            snsClient,
+            timerConfigService,
+            refreshUserDisplayNamesFromOrgPerm,
+        } = build({
+            addSingleIfAbsent: jest.fn(async () => ({
+                status: "error",
+                error: "Already exists",
+            })),
+        });
+
+        await expect(service.addEventConfig(event(newEvent))).resolves.toEqual({
+            status: "error",
+            error: `Unable to add event ${ORG_ID}: Already exists`,
+        });
+
+        expect(ddbUtils.addSingle).not.toHaveBeenCalled();
+        expect(ddbUtils.putOpenEvent).not.toHaveBeenCalled();
+        expect(logUtils.persistLogMessage).not.toHaveBeenCalled();
+        expect(refreshUserDisplayNamesFromOrgPerm).not.toHaveBeenCalled();
+        expect(snsClient.send).not.toHaveBeenCalled();
+        expect(timerConfigService.addTimerConfig).not.toHaveBeenCalled();
     });
 });
 

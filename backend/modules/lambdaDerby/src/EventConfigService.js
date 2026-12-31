@@ -124,7 +124,6 @@ class EventConfigService {
                 JSON.stringify(json) +
                 ` orgConfig: ${JSON.stringify(orgConfig)} `
         );
-        // use prior ttl if found (API cannot change ttl of in progress event!)
         if (!orgConfig.defaultTTL) {
             orgConfig.defaultTTL = 3600 * 24 * 1;
         }
@@ -141,7 +140,14 @@ class EventConfigService {
                 TTL: json.TTL,
             });
         this.requestContext.setEntityFactory(eventConfigEntityFactory);
-        const eventRC = await this.ddbUtils.addSingle(json);
+        // Replacing an existing event would give it a new archive time.
+        const eventRC = await this.ddbUtils.addSingleIfAbsent(json);
+        if (eventRC.error) {
+            return {
+                status: "error",
+                error: `Unable to add event ${json.orgId}: ${eventRC.error}`,
+            };
+        }
         await this.ddbUtils.putOpenEvent(json);
         await this.logUtils.persistLogMessage({
             orgId: json.orgId,

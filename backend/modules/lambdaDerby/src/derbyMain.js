@@ -152,7 +152,7 @@ const routeMap = {
     },
     "/addEventConfig": {
         permission: RoutePermission.POWER,
-        allowFrozen: true, // not really allowing frozen, but skip edit.  race not yet existent.
+        allowFrozen: true, // a new event has no config to check; existing events are rejected by addEventConfig
         allowMissingTtl: true,
         h: async (event) => {
             return buildResponse(

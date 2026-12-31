@@ -48,19 +48,6 @@ test("listOrgConfig: ", () => {
     });
 });
 
-test("postEvent: ", () => {
-    const now = new Date().toISOString();
-
-    return postData(`${CF}/addEventConfig`, {
-        orgIz: orgIz,
-        orgId: orgId,
-        lcl1: "true",
-        name: `npm Test ${now} `,
-    }).then((received) => {
-        expect(received.data.status).toMatch(/ok/i);
-    });
-});
-
 /*
 test("getRaceConfig: ", () => {
     return getData(`${CF}/getRaceConfig`).then((data) => {
