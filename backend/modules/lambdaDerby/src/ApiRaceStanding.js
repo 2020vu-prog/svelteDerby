@@ -37,6 +37,20 @@ class ApiRaceStanding {
                 error: "Cannot delete RaceStanding. Not found.",
             };
         }
+
+        // A phase on the blocks was set up from this race's current state.
+        // Deleting under it would leave it running for the wrong phase, or
+        // for a race that no longer exists.
+        const onBlocks = (
+            await this.ddbUtils.ddbQueryRpNextOnBlocks({ orgId: json.orgId })
+        ).find((rp) => rp.rs === rsFound.SK);
+        if (onBlocks) {
+            return {
+                status: "error",
+                error: `Cannot delete: the ${onBlocks.phaseLiteral} phase of this race is on the blocks. Delete it from the blocks first.`,
+            };
+        }
+
         if (false) {
         } else if (rsFound.ph2 && rsFound.ph1 && json.tgtName === "B-Phase") {
             delete rsFound.ph2;
