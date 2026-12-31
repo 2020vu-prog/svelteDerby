@@ -105,25 +105,21 @@
         try {
             const bmd = await db.BracketMetaData.get(params.chartId);
             // addChart replaces the name and visibility, so send them unchanged.
-            const response = await $axios.post(
-                $raceConfig.baseUrl + "/addChart",
-                {
-                    orgId: $raceConfig.orgId,
-                    orgIz: $raceConfig.orgIz,
-                    SK: params.chartId,
-                    bracketName: bmd.bracketName,
-                    del: bmd.del,
-                    fill,
-                }
-            );
-            if (response.data.error) {
-                throw new Error(response.data.error);
-            }
+            await $axios.post($raceConfig.baseUrl + "/addChart", {
+                orgId: $raceConfig.orgId,
+                orgIz: $raceConfig.orgIz,
+                SK: params.chartId,
+                bracketName: bmd.bracketName,
+                del: bmd.del,
+                fill,
+            });
             return true;
         } catch (err) {
             log.debug("saveFill failed: ", err);
+            // An error in the response body is rejected as plain text.
+            const reason = err?.message ?? err;
             pushMessage({
-                text: `Chart not filled, the draw could not be saved: ${err.message}`,
+                text: `Chart not filled, the draw could not be saved: ${reason}`,
                 type: "error",
             });
             return false;

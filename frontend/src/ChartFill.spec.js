@@ -94,16 +94,18 @@ it("saves the draw, then fills the positions from it", async () => {
 });
 
 it.each([
-    ["is refused", () => post.mockResolvedValue({ data: { error: "No" } })],
-    ["fails", () => post.mockRejectedValue(new Error("offline"))],
-])("fills nothing when saving the draw %s", async (_, arrange) => {
+    // The shared axios instance rejects with the text of a response error.
+    ["is refused", "No", () => post.mockRejectedValue("No")],
+    ["fails", "offline", () => post.mockRejectedValue(new Error("offline"))],
+])("fills nothing when saving the draw %s", async (_, reason, arrange) => {
     arrange();
     await fillChart();
 
     await waitFor(() =>
-        expect(pushMessage).toHaveBeenCalledWith(
-            expect.objectContaining({ type: "error" })
-        )
+        expect(pushMessage).toHaveBeenCalledWith({
+            type: "error",
+            text: `Chart not filled, the draw could not be saved: ${reason}`,
+        })
     );
     expect(post).toHaveBeenCalledTimes(1);
     expect(replace).not.toHaveBeenCalled();
