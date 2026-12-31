@@ -17,6 +17,7 @@
     import {
         participantValid,
         participantFocusCompletion,
+        getChartJson,
     } from "#src/utils.js";
     import {
         createPermissionStore,
@@ -28,6 +29,7 @@
     export let params = {};
     var bposFromDexie = null;
     var rsFromDexie = null;
+    const isSeed = { A: false, B: false };
     const posForm = { A: {}, B: {} };
     const canEditChartPosition = createPermissionStore(
         RoutePermission.CHART_POSITION
@@ -41,6 +43,8 @@
     onMount(async () => {
         mounted = true;
         resetForm();
+        // Not awaited: this may fetch, and must not hold up entering cars.
+        loadSeeds();
         await refreshChartFromDb();
         await tick();
         focusClickedField();
@@ -66,6 +70,14 @@
         if (!carNumber) {
             input?.focus();
         }
+    }
+    async function loadSeeds() {
+        const bmdFromDexie = await db.BracketMetaData.get(params.chartId);
+        if (!bmdFromDexie) return;
+        const seeds = (await getChartJson(bmdFromDexie))?.seeds || [];
+        ["A", "B"].forEach((ab) => {
+            isSeed[ab] = seeds.includes(`${params.chartPosition}${ab}`);
+        });
     }
     const refreshChartFromDb = async (trigger) => {
         log.debug("refreshChartFromDb data:", trigger);
@@ -247,8 +259,24 @@
         border-radius: 5px;
     }
 
+    .card + .card {
+        margin-top: 10px;
+    }
+
     .card:hover {
         box-shadow: 0 8px 16px 0 rgba(0, 0, 0, 0.2);
+    }
+
+    .card.seed {
+        /* An outline, unlike a border, does not make the card bigger. */
+        outline: 3px solid red;
+        outline-offset: -3px;
+    }
+
+    .card.seed input {
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='20'%3E%3Ctext x='44' y='15' text-anchor='end' font-family='sans-serif' font-size='14' font-weight='bold' fill='red' fill-opacity='0.6'%3ESEED%3C/text%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right center;
     }
 
     .container {
@@ -258,7 +286,7 @@
 
 <h2>Heat: {params.chartPosition}</h2>
 <form>
-    <div class="card">
+    <div class="card" class:seed={isSeed.A}>
         <div class="container">
             <div id="seedADiv">
                 <h3>{params.chartPosition}A</h3>
@@ -279,7 +307,8 @@
                         inputmode="numeric"
                         bind:this={posForm.A.input}
                         bind:value={posForm.A.carNumber}
-                        placeholder="Car Number 1"
+                        title={isSeed.A ? "Seed" : undefined}
+                        placeholder="Car 1"
                         on:input={() => {
                             changeFocus(posForm.A.carNumber, "A");
                         }}
@@ -291,7 +320,7 @@
         </div>
     </div>
 
-    <div class="card">
+    <div class="card" class:seed={isSeed.B}>
         <div class="container">
             <div id="seedBDiv">
                 <h3>{params.chartPosition}B</h3>
@@ -312,7 +341,8 @@
                         inputmode="numeric"
                         bind:this={posForm.B.input}
                         bind:value={posForm.B.carNumber}
-                        placeholder="Car Number 2"
+                        title={isSeed.B ? "Seed" : undefined}
+                        placeholder="Car 2"
                         on:input={() => {
                             changeFocus(posForm.B.carNumber, "B");
                         }}
