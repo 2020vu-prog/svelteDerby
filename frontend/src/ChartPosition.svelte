@@ -259,21 +259,11 @@
         border-radius: 5px;
     }
 
-    .card + .card {
-        margin-top: 10px;
-    }
-
     .card:hover {
         box-shadow: 0 8px 16px 0 rgba(0, 0, 0, 0.2);
     }
 
-    .card.seed {
-        /* An outline, unlike a border, does not make the card bigger. */
-        outline: 3px solid red;
-        outline-offset: -3px;
-    }
-
-    .card.seed input {
+    input.seed {
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='20'%3E%3Ctext x='44' y='15' text-anchor='end' font-family='sans-serif' font-size='14' font-weight='bold' fill='red' fill-opacity='0.6'%3ESEED%3C/text%3E%3C/svg%3E");
         background-repeat: no-repeat;
         background-position: right center;
@@ -286,7 +276,7 @@
 
 <h2>Heat: {params.chartPosition}</h2>
 <form>
-    <div class="card" class:seed={isSeed.A}>
+    <div class="card">
         <div class="container">
             <div id="seedADiv">
                 <h3>{params.chartPosition}A</h3>
@@ -307,6 +297,7 @@
                         inputmode="numeric"
                         bind:this={posForm.A.input}
                         bind:value={posForm.A.carNumber}
+                        class:seed={isSeed.A}
                         title={isSeed.A ? "Seed" : undefined}
                         placeholder="Car 1"
                         on:input={() => {
@@ -320,7 +311,7 @@
         </div>
     </div>
 
-    <div class="card" class:seed={isSeed.B}>
+    <div class="card">
         <div class="container">
             <div id="seedBDiv">
                 <h3>{params.chartPosition}B</h3>
@@ -341,6 +332,7 @@
                         inputmode="numeric"
                         bind:this={posForm.B.input}
                         bind:value={posForm.B.carNumber}
+                        class:seed={isSeed.B}
                         title={isSeed.B ? "Seed" : undefined}
                         placeholder="Car 2"
                         on:input={() => {

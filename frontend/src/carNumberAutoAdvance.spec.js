@@ -165,16 +165,16 @@ describe("ChartPosition seed marking", () => {
 
     it("marks only the slot that is a seed", async () => {
         const [first, second] = await open({ seeds: ["01A", "03B"] });
-        expect(first.closest(".card")).not.toHaveClass("seed");
+        expect(first).not.toHaveClass("seed");
         expect(first).not.toHaveAttribute("title");
-        expect(second.closest(".card")).toHaveClass("seed");
+        expect(second).toHaveClass("seed");
         expect(second).toHaveAttribute("title", "Seed");
     });
 
     it("marks nothing when the chart data is unavailable", async () => {
         const inputs = await open(undefined);
         for (const input of inputs) {
-            expect(input.closest(".card")).not.toHaveClass("seed");
+            expect(input).not.toHaveClass("seed");
         }
     });
 });
