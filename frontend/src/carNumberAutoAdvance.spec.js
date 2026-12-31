@@ -15,6 +15,7 @@ vi.mock("#src/routes/frontendPermissions.js", async () => {
 });
 vi.mock("#src/eventDb.js", () => ({
     db: {
+        BracketMetaData: { get: vi.fn(() => Promise.resolve(undefined)) },
         BracketPos: { get: vi.fn(() => Promise.resolve(undefined)) },
         RaceStanding: { get: vi.fn(() => Promise.resolve(undefined)) },
     },
@@ -36,6 +37,7 @@ vi.mock("#src/utils.js", () => ({
     participantValid: (ptcp) => ptcp && ptcp.toString().length >= 1,
     participantFocusCompletion: (ptcp) => ptcp && ptcp.toString().length == 3,
     getRaceTypeEmoji: () => "",
+    getChartJson: vi.fn(),
 }));
 vi.mock("#src/RaceStanding.svelte", async () => ({
     default: (await import("#src/testing/EmptyComponent.svelte")).default,
@@ -47,6 +49,7 @@ vi.mock("#src/AuditBlocks.svelte", async () => ({
 import ChartPosition from "#src/ChartPosition.svelte";
 import RaceStandingAdd from "#src/RaceStandingAdd.svelte";
 import { db } from "#src/eventDb.js";
+import { getChartJson } from "#src/utils.js";
 
 afterEach(cleanup);
 
@@ -57,8 +60,8 @@ describe.each([
         name: "ChartPosition",
         component: ChartPosition,
         params: { chartId: "chart-1", chartPosition: "1" },
-        first: "Car Number 1",
-        second: "Car Number 2",
+        first: "Car 1",
+        second: "Car 2",
         submit: "Update",
     },
     {
@@ -123,8 +126,8 @@ describe("ChartPosition starting focus", () => {
         // Let the async onMount work settle.
         await new Promise((resolve) => setTimeout(resolve, 20));
         return {
-            first: view.getByPlaceholderText("Car Number 1"),
-            second: view.getByPlaceholderText("Car Number 2"),
+            first: view.getByPlaceholderText("Car 1"),
+            second: view.getByPlaceholderText("Car 2"),
         };
     }
     const saved = { ptcp: "101", status: "ptcp" };
@@ -143,5 +146,35 @@ describe("ChartPosition starting focus", () => {
         const { first, second } = await open(`1${slot}`, { [slot]: saved });
         expect(slot === "A" ? first : second).toHaveValue("101");
         expect(document.body).toHaveFocus();
+    });
+});
+
+describe("ChartPosition seed marking", () => {
+    async function open(chartJson) {
+        db.BracketMetaData.get.mockResolvedValueOnce({ SK: "chart-1" });
+        getChartJson.mockResolvedValueOnce(chartJson);
+        const view = render(ChartPosition, {
+            params: { chartId: "chart-1", chartPosition: "03" },
+        });
+        // Let the async onMount work settle.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return ["Car 1", "Car 2"].map((label) =>
+            view.getByPlaceholderText(label)
+        );
+    }
+
+    it("marks only the slot that is a seed", async () => {
+        const [first, second] = await open({ seeds: ["01A", "03B"] });
+        expect(first).not.toHaveClass("seed");
+        expect(first).not.toHaveAttribute("title");
+        expect(second).toHaveClass("seed");
+        expect(second).toHaveAttribute("title", "Seed");
+    });
+
+    it("marks nothing when the chart data is unavailable", async () => {
+        const inputs = await open(undefined);
+        for (const input of inputs) {
+            expect(input).not.toHaveClass("seed");
+        }
     });
 });
