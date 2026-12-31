@@ -13,6 +13,7 @@
 
     const { canAccessRoute } = require("#src/routes/routeAccess.js");
     const {
+        getPermissionOrgIz,
         getRequiredPermission,
         resolveRouteAction,
     } = require("#src/routes/routeRegistry.js");
@@ -35,6 +36,11 @@
         requiredPermission !== RoutePermission.PUBLIC &&
         !authorizationReady;
     $: routeAllowed = canAccessRoute(currentMatch, context);
+    // Restricted help follows the page's organization, as route access does.
+    $: helpContext = {
+        ...context,
+        orgIz: getPermissionOrgIz(currentMatch, context),
+    };
     $: routeAction = resolveRouteAction(currentMatch, context);
     $: actionMatch = routeAction
         ? routeRegistry.match(routeAction.target)
@@ -53,7 +59,7 @@
     <Router routes={routerMap} />
 {:else if routeAllowed}
     <Router routes={routerMap} />
-    <RouteHelp currentMatch={currentMatch} context={context} />
+    <RouteHelp currentMatch={currentMatch} context={helpContext} />
     {#if routeAction?.type === RouteAction.MATERIAL_ADD && actionAllowed}
         <MaterialAdd clickHandleRoute={routeAction.target} />
     {/if}

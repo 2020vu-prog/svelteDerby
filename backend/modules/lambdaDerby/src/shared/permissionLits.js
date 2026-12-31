@@ -54,6 +54,8 @@ addPermission(RoutePermission.POWER, [
     "/getNextOnBlocks",
     "/getRaceHistory",
     "/getDist",
+    "/addOrg",
+    "/updateOrg",
     "/addEventConfig",
     "/updateEventConfig",
     "/addLogMessage",

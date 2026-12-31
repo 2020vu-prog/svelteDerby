@@ -17,6 +17,8 @@ const {
     createRouteHelpMarkdownRenderer,
 } = require("#src/routes/routeHelpMarkdown.js");
 const { routeDefinitions } = require("#src/routes/routeDefinitions.js");
+const routeRegistry = require("#src/routes/routeCatalog.js");
+const { getPermissionOrgIz } = require("#src/routes/routeRegistry.js");
 
 function context(roleList = [], userEmail = "user@example.com") {
     return {
@@ -276,4 +278,36 @@ test("Markdown rendering escapes HTML and marks external links", () => {
     assert.match(html, /target="_blank"/);
     assert.match(html, /rel="noopener noreferrer"/);
     assert.match(html, /class="external-help-link"/);
+});
+
+test("organization pages show power help for their own organization", () => {
+    const catalog = createHelpCatalog([
+        "./EventSelection.help.POWER.md",
+        "./OrgSelection.help.POWER.md",
+    ]);
+    const visibleKeys = (path, roles) => {
+        const match = routeRegistry.match(path);
+        const routeContext = {
+            raceConfig: { orgIz: "Selected" },
+            roleMap: { "user@example.com": roles },
+            userEmail: "user@example.com",
+        };
+        return getVisibleHelpDescriptors(catalog, match.definition.component, {
+            ...routeContext,
+            orgIz: getPermissionOrgIz(match, routeContext),
+        }).map((descriptor) => descriptor.key);
+    };
+    const power = [RoleName.POWER];
+
+    assert.deepEqual(visibleKeys("/eventSelection/Page", { Page: power }), [
+        "./EventSelection.help.POWER.md",
+    ]);
+    assert.deepEqual(
+        visibleKeys("/eventSelection/Page", { Selected: power }),
+        []
+    );
+    assert.deepEqual(visibleKeys("/orgSelection", { "*": power }), [
+        "./OrgSelection.help.POWER.md",
+    ]);
+    assert.deepEqual(visibleKeys("/orgSelection", { Selected: power }), []);
 });
