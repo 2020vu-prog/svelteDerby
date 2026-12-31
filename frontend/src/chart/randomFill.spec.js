@@ -55,6 +55,18 @@ it("keeps giving the same order for the same seeds", () => {
     ]);
 });
 
+it.each([0, 1, 2])("lets seed %i change the final order", (index) => {
+    const cars = ["101", "102", "103", "104", "105", "106"];
+    const orders = new Set(
+        Array.from({ length: 20 }, (_, i) => {
+            const seeds = [42, 1700000000000, 1700000009999];
+            seeds[index] += i;
+            return replayShuffles({ drivers: cars, seeds }).at(-1).join();
+        })
+    );
+    expect(orders.size).toBeGreaterThan(1);
+});
+
 it("gives different orders at different times", () => {
     const orders = new Set(
         Array.from({ length: 200 }, (_, i) =>

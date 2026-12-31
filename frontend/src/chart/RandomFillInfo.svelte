@@ -81,8 +81,9 @@
                 <code>{fill.drivers.join(", ")}</code>
             </li>
             <li>
-                The list is shuffled {fill.seeds.length} times, each time starting
-                from the result before. Each shuffle has its own seed:
+                The draw is a composition of {fill.seeds.length} shuffles, each applied
+                to the result of the one before. Each has its own seed, and changing
+                any seed can change the final order:
                 <ul>
                     {#each fill.seeds as seed, i}
                         <li>
@@ -111,6 +112,16 @@
         </p>
 
         <h6>Algorithm</h6>
+        <p>
+            For a given number of cars, a seed fixes one permutation (one way of
+            rearranging the list). With P<sub>1</sub>, P<sub>2</sub> and P<sub
+                >3</sub
+            >
+            as the permutations from the three seeds, the draw is
+            <code>P₃(P₂(P₁(sorted cars)))</code>. P<sub>1</sub> is the same for
+            every draw with this many cars, P<sub>2</sub> depends on the chart,
+            and P<sub>3</sub> depends on the moment of the draw.
+        </p>
         <p>
             Each shuffle is a Fisher–Yates shuffle: for <code>i</code> from the
             last car down to the second, pick a random <code>j</code> with
