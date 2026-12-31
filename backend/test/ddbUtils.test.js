@@ -106,6 +106,63 @@ describe("DdbUtils addSingle", () => {
     });
 });
 
+describe("DdbUtils addSingleIfAbsent", () => {
+    const newEvent = {
+        PK: "EventConfig",
+        orgIz: "Org1",
+        orgId: "Org1.abc",
+        name: "E",
+    };
+    afterEach(() => {
+        requestContext.reset();
+    });
+
+    test("writes only when no record has the key", async () => {
+        requestContext.setEntityFactory(new EntityFactory({}));
+        const ddbUtils = buildDdbUtils();
+
+        const result = await ddbUtils.addSingleIfAbsent({ ...newEvent });
+
+        expect(result.status).toBe("ok");
+        expect(result.entity.SK).toBe("Org1:Org1.abc");
+        const command = ddbUtils.ddbClient.send.mock.calls[0][0];
+        expect(command.constructor.name).toBe("PutItemCommand");
+        expect(command.input.ConditionExpression).toBe(
+            "attribute_not_exists(PK)"
+        );
+        expect(command.input.Item).toMatchObject({
+            PK: { S: "EventConfig" },
+            SK: { S: "Org1:Org1.abc" },
+            name: { S: "E" },
+        });
+        expect(ddbUtils.flushedRequests).toEqual([]);
+    });
+
+    test("reports an existing record", async () => {
+        requestContext.setEntityFactory(new EntityFactory({}));
+        const ddbUtils = buildDdbUtils();
+        ddbUtils.ddbClient.send.mockRejectedValue(
+            Object.assign(new Error("exists"), {
+                name: "ConditionalCheckFailedException",
+            })
+        );
+
+        await expect(
+            ddbUtils.addSingleIfAbsent({ ...newEvent })
+        ).resolves.toEqual({ status: "error", error: "Already exists" });
+    });
+
+    test("throws when the write fails for another reason", async () => {
+        requestContext.setEntityFactory(new EntityFactory({}));
+        const ddbUtils = buildDdbUtils();
+        ddbUtils.ddbClient.send.mockRejectedValue(new Error("throttled"));
+
+        await expect(
+            ddbUtils.addSingleIfAbsent({ ...newEvent })
+        ).rejects.toThrow("throttled");
+    });
+});
+
 describe("DdbUtils unmarshalling", () => {
     test("uses shared unmarshalling for array and keyed object results", () => {
         const ddbUtils = buildDdbUtils();

@@ -4,6 +4,7 @@ const { distPartition } = require("./distPage.js");
 const requestContext = require("./RequestContext");
 const {
     BatchWriteItemCommand,
+    PutItemCommand,
     QueryCommand,
 } = require("@aws-sdk/client-dynamodb");
 const {
@@ -940,6 +941,33 @@ class DdbUtils {
             return { status: "ok", entity: entity };
         }
         return { error: "Invalid Request" };
+    }
+    /**
+     * Like addSingle, but never replaces a stored record: of several
+     * simultaneous calls for the same key, only one succeeds. Unlike addSingle,
+     * it throws if the write fails for any other reason.
+     */
+    async addSingleIfAbsent(json) {
+        const [uk, putRequest, entity] = this.fmtBulkPut(json);
+        if (!putRequest || !uk) {
+            return { status: "error", error: "Invalid Request" };
+        }
+        try {
+            await this.ddbClient.send(
+                new PutItemCommand({
+                    TableName: process.env.DynamoDbTable,
+                    Item: putRequest.PutRequest.Item,
+                    ConditionExpression: "attribute_not_exists(PK)",
+                })
+            );
+            return { status: "ok", entity: entity };
+        } catch (err) {
+            if (err.name === "ConditionalCheckFailedException") {
+                return { status: "error", error: "Already exists" };
+            }
+            log.debug("addSingleIfAbsent failed: ", err, err.stack);
+            throw err;
+        }
     }
     /**
      * Marks an item consumed once, and only once -- a virtual delete, not a
