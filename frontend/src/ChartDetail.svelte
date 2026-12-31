@@ -313,6 +313,8 @@
 <ChartHeaderViewToggle
     chartId={params.chartId}
     title={`Chart Name: ${bmdFromDexie.bracketName}`}
+    fill={bmdFromDexie.fill}
+    seedSlots={brackets2.seeds}
 />
 <div id="top" class="container" style="position: absolute; z-index: 8;">
     {#each Object.values(brackets2.imgPositions) as bracket, pos}

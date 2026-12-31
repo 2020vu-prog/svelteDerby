@@ -263,7 +263,12 @@ entityFactories[UserDisplayNameLit] = class UserDisplayName extends EntityBase {
 
 const BracketMetaDataLit = "BracketMetaData";
 entityFactories[BracketMetaDataLit] = class BracketMetaData extends EntityBase {
-    static members = ["bracketName", "imgPath", "jsonPath"];
+    static members = [
+        "bracketName",
+        "imgPath",
+        "jsonPath",
+        "fill", // how the chart was randomly filled, see randomFill.js
+    ];
     static canBuild(json) {
         // client should populate SK for bracketMetaData!
         return json.PK && json.PK.endsWith(BracketMetaDataEid) && json.SK;

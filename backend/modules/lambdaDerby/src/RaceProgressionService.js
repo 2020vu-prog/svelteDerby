@@ -561,6 +561,10 @@ class RaceProgressionService {
             json = bmdFound[0];
             json.bracketName = userJson.bracketName;
             json.del = userJson.del;
+            // Only a random fill sends this; other edits keep the saved one.
+            if (userJson.fill) {
+                json.fill = userJson.fill;
+            }
             log.debug("addChartMetaData updating:", json);
         }
 
