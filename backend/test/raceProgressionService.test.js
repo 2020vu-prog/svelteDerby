@@ -405,6 +405,26 @@ describe("chart metadata and positions", () => {
         });
     });
 
+    test("addChartMetaData saves a random fill, and keeps it on later edits", async () => {
+        const fill = { method: "random", at: 5, order: ["102", "101"] };
+        const existing = { PK: `${ORG}:Bmd`, SK: "zzz999", orgId: ORG };
+        const { service, ddbUtils } = build({
+            ddb: {
+                ddbQueryBracketMdExistsCheck: jest.fn(async () => [existing]),
+            },
+        });
+        const edit = { orgId: ORG, SK: "zzz999", bracketName: "Stock" };
+
+        await service.addChartMetaData({ ...edit, fill });
+        expect(ddbUtils.addSingle.mock.calls[0][0].fill).toEqual(fill);
+
+        await service.addChartMetaData({ ...edit, bracketName: "Renamed" });
+        expect(ddbUtils.addSingle.mock.calls[1][0]).toMatchObject({
+            bracketName: "Renamed",
+            fill,
+        });
+    });
+
     test("getCachedBmd returns the chart metadata and its combined json", async () => {
         const { service, tmpCache, createTmpCache, ddbClient, s3Client } =
             build({ cache: chartCache });

@@ -3,6 +3,7 @@
 
     import ChartHotSpot from "#src/ChartHotSpot.svelte";
     import ChartHeaderViewToggle from "#src/chart/ChartHeaderViewToggle.svelte";
+    import RandomFillInfo from "#src/chart/RandomFillInfo.svelte";
     import { onMount } from "svelte";
     import { db } from "#src/eventDb.js";
     import axios from "axios";
@@ -313,7 +314,15 @@
 <ChartHeaderViewToggle
     chartId={params.chartId}
     title={`Chart Name: ${bmdFromDexie.bracketName}`}
-/>
+>
+    {#if bmdFromDexie.fill && brackets2.seeds?.length}
+        <RandomFillInfo
+            chartId={params.chartId}
+            fill={bmdFromDexie.fill}
+            seedSlots={brackets2.seeds}
+        />
+    {/if}
+</ChartHeaderViewToggle>
 <div id="top" class="container" style="position: absolute; z-index: 8;">
     {#each Object.values(brackets2.imgPositions) as bracket, pos}
         <ChartHotSpot

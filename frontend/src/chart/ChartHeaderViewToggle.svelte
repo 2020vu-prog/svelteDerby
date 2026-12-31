@@ -36,20 +36,28 @@
     }
 </script>
 
-<h3 class="chart-title">
-    <span
-        class="chart-view-toggle"
-        role="button"
-        tabindex="0"
-        aria-label="Switch chart view"
-        on:click={goToNextView}
-        on:keydown={handleKeydown}
-    >
-        {title}
-    </span>
-</h3>
+<div class="chart-header">
+    <h3 class="chart-title">
+        <span
+            class="chart-view-toggle"
+            role="button"
+            tabindex="0"
+            aria-label="Switch chart view"
+            on:click={goToNextView}
+            on:keydown={handleKeydown}
+        >
+            {title}
+        </span>
+    </h3>
+    <slot />
+</div>
 
 <style>
+    .chart-header {
+        display: flex;
+        justify-content: center;
+        align-items: baseline;
+    }
     .chart-title {
         text-align: center;
         z-index: 9;

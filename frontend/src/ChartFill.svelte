@@ -9,7 +9,7 @@
         selectedDriverList,
         selectedDriverMap,
     } from "#src/stores.js";
-    import prand from "pure-rand";
+    import { drawRandomFill, getDrawnSlots } from "#src/chart/randomFill.js";
 
     import { push, pop, replace } from "svelte-spa-router";
     import { onMount } from "svelte";
@@ -40,26 +40,6 @@
         await refreshDataFromDb();
         await getChartIsEmpty();
     });
-    function getPrngCars(seed, carList) {
-        log.debug(`ChartFill getPrngCars ${seed} input: `, carList);
-        const g = prand.xoroshiro128plus(seed);
-        const rand = (min, max) => {
-            return prand.unsafeUniformIntDistribution(min, max, g);
-        };
-        fisherYates(carList, rand);
-        log.debug(`ChartFill getPrngCars ${seed}  gave: `, carList);
-    }
-    function fisherYates(data, rand) {
-        // for i from n−1 downto 1 do
-        //j ← random integer such that 0 ≤ j ≤ i
-        //exchange a[j] and a[i]
-        for (let i = data.length - 1; i >= 1; --i) {
-            const j = rand(0, i); // such that 0 ≤ j ≤ i
-            const tmp = data[j];
-            data[j] = data[i];
-            data[i] = tmp;
-        }
-    }
     async function fillRandom() {
         const fillMap = {};
         if ($selectedDriverList.length == 0) {
@@ -76,21 +56,24 @@
         }
 
         log.debug("ChartFill filling: ", params);
-        const loadMe = [...$selectedDriverList];
+        const fill = drawRandomFill(
+            $selectedDriverList,
+            chartBmdSeed,
+            new Date().getTime()
+        );
+        log.debug("ChartFill fill: ", fill);
 
-        const prngSeedList = [42, chartBmdSeed, new Date().getTime()];
-        for (const prngSeed of prngSeedList) {
-            getPrngCars(prngSeed, loadMe);
+        // Save the draw before any position, so a filled chart always has it.
+        if (!(await saveFill(fill))) {
+            return;
         }
 
-        log.debug("ChartFill fill order: ", loadMe);
-        seeds.forEach((seed) => {
+        getDrawnSlots(fill, seeds).forEach(({ slot: seed, car: nextCar }) => {
             const heat = seed.slice(0, -1); //'abcde'
             if (!fillMap[heat]) {
                 fillMap[heat] = {};
             }
 
-            const nextCar = loadMe.shift();
             if (nextCar) {
                 fillMap[heat][seed] = {
                     status: "ptcp",
@@ -117,6 +100,34 @@
         pieShowing = false;
         $selectedDriverMap = {};
         replace(`/ChartDetail/${params.chartId}`);
+    }
+    async function saveFill(fill) {
+        try {
+            const bmd = await db.BracketMetaData.get(params.chartId);
+            // addChart replaces the name and visibility, so send them unchanged.
+            const response = await $axios.post(
+                $raceConfig.baseUrl + "/addChart",
+                {
+                    orgId: $raceConfig.orgId,
+                    orgIz: $raceConfig.orgIz,
+                    SK: params.chartId,
+                    bracketName: bmd.bracketName,
+                    del: bmd.del,
+                    fill,
+                }
+            );
+            if (response.data.error) {
+                throw new Error(response.data.error);
+            }
+            return true;
+        } catch (err) {
+            log.debug("saveFill failed: ", err);
+            pushMessage({
+                text: `Chart not filled, the draw could not be saved: ${err.message}`,
+                type: "error",
+            });
+            return false;
+        }
     }
     async function refreshDataFromDb(trigger) {
         if (!params.chartId) return;
