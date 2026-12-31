@@ -32,8 +32,8 @@ const drawn = {
     pos: { A: { status: "ptcp", ptcp: "101" }, B: { status: "bye" } },
 };
 
-async function openDetails() {
-    const view = render(RandomFillInfo, props);
+async function openDetails(fill = props.fill) {
+    const view = render(RandomFillInfo, { ...props, fill });
     expect(view.queryByRole("dialog")).toBeNull();
     await fireEvent.click(
         view.getByRole("button", { name: "Randomly filled: show how" })
@@ -60,4 +60,21 @@ it("says which positions no longer match the draw", async () => {
     expect(view.getByText(/no longer match the draw/)).toHaveTextContent(
         "01A."
     );
+});
+
+it("shows the seeds and confirms the draw can be repeated", async () => {
+    positions.list = [drawn];
+    const view = await openDetails();
+
+    for (const seed of props.fill.seeds) {
+        expect(view.getByText(String(seed))).toBeInTheDocument();
+    }
+    expect(view.getByText(/got the same order/)).toBeInTheDocument();
+});
+
+it("says so when the saved order cannot be repeated", async () => {
+    positions.list = [drawn];
+    const view = await openDetails({ ...props.fill, order: ["999"] });
+
+    expect(view.getByText(/gives a different order/)).toBeInTheDocument();
 });

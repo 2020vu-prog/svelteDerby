@@ -3,7 +3,11 @@
     import Icon from "fa-svelte";
     import { db } from "#src/eventDb.js";
     import { Modal, ModalBody, ModalHeader } from "#src/ui/index.js";
-    import { getChangedSlots, getDrawnSlots } from "#src/chart/randomFill.js";
+    import {
+        getChangedSlots,
+        getDrawnSlots,
+        replayShuffles,
+    } from "#src/chart/randomFill.js";
 
     export let chartId;
     export let fill;
@@ -12,7 +16,15 @@
     let isOpen = false;
     let changedSlots = [];
 
+    const seedSources = [
+        "fixed constant",
+        "when the chart was last saved before the draw, in ms since 1970",
+        "when the draw was made, in ms since 1970",
+    ];
+
     $: drawnSlots = getDrawnSlots(fill, seedSlots);
+    $: shuffles = replayShuffles(fill);
+    $: replayMatches = shuffles.at(-1)?.join() === fill.order.join();
 
     async function open() {
         const positions = await db.BracketPos.where(":id")
@@ -62,19 +74,63 @@
         </table>
 
         <h6>How the draw works</h6>
+        <ol class="steps">
+            <li>
+                The selected car numbers are sorted as text, so the order they
+                were selected in has no effect:
+                <code>{fill.drivers.join(", ")}</code>
+            </li>
+            <li>
+                The list is shuffled {fill.seeds.length} times, each time starting
+                from the result before. Each shuffle has its own seed:
+                <ul>
+                    {#each fill.seeds as seed, i}
+                        <li>
+                            Seed <code>{seed}</code>
+                            ({seedSources[i]}) gives
+                            <code>{shuffles[i].join(", ")}</code>
+                        </li>
+                    {/each}
+                </ul>
+            </li>
+            <li>
+                The final order fills the chart's starting positions in the
+                order listed above. Positions left over are byes.
+            </li>
+        </ol>
         <p>
-            The selected cars were listed by number, then shuffled three times.
-            The shuffled cars were placed in the starting positions in the order
-            shown above. Any positions left over became byes.
+            {#if replayMatches}
+                This page just re-ran the shuffles from the saved cars and
+                seeds, and got the same order as the saved draw.
+            {:else}
+                <strong>
+                    Re-running the shuffles from the saved cars and seeds gives
+                    a different order from the saved draw.
+                </strong>
+            {/if}
+        </p>
+
+        <h6>Algorithm</h6>
+        <p>
+            Each shuffle is a Fisher–Yates shuffle: for <code>i</code> from the
+            last car down to the second, pick a random <code>j</code> with
+            <code>0 ≤ j ≤ i</code> and swap cars <code>i</code> and
+            <code>j</code>, counting from 0.
         </p>
         <p>
-            Each shuffle starts from a number: a fixed one, the time the chart
-            was last saved, and the time of the draw. The same cars and numbers
-            always give the same order.
+            The random numbers come from xoroshiro128+ (the pure-rand library),
+            a pseudorandom generator. Its two 64-bit state words start as
+            <code>[-1, ~seed]</code> and <code>[seed, 0]</code>, each written as
+            two 32-bit halves, high half first, using the low 32 bits of the
+            seed. The low 32 bits of each output, read as a signed number plus 2<sup
+                >31</sup
+            >, are divided by <code>i + 1</code>, and the remainder is
+            <code>j</code>. Outputs that would favor some values are discarded
+            and drawn again.
         </p>
-        <p class="numbers">
-            Cars: {fill.drivers.join(", ")}<br />
-            Numbers: {fill.seeds.join(", ")}
+        <p>
+            No hash is used. Anyone with the car numbers and seeds can repeat
+            the draw and get the same order.
         </p>
     </ModalBody>
 </Modal>
@@ -91,7 +147,14 @@
     .changed {
         font-weight: bold;
     }
-    .numbers {
+    .steps {
+        padding-left: 1.25rem;
+    }
+    .steps ul {
+        padding-left: 1rem;
+    }
+    code {
+        color: inherit;
         overflow-wrap: anywhere;
     }
 </style>

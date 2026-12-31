@@ -21,9 +21,21 @@ function shuffle(list, seed) {
  */
 export function drawRandomFill(drivers, chartAt, now) {
     const seeds = [42, chartAt, now];
-    const order = [...drivers];
-    seeds.forEach((seed) => shuffle(order, seed));
+    const order = replayShuffles({ drivers, seeds }).at(-1);
     return { method: "random", at: now, seeds, drivers: [...drivers], order };
+}
+
+/**
+ * Re-runs a saved draw.
+ *
+ * @returns {string[][]} the order after each shuffle, one per seed
+ */
+export function replayShuffles({ drivers, seeds }) {
+    const order = [...drivers];
+    return seeds.map((seed) => {
+        shuffle(order, seed);
+        return [...order];
+    });
 }
 
 /**

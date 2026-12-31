@@ -3,6 +3,7 @@ import {
     drawRandomFill,
     getChangedSlots,
     getDrawnSlots,
+    replayShuffles,
 } from "#src/chart/randomFill.js";
 
 const drivers = ["101", "102", "103"];
@@ -21,6 +22,37 @@ it("records a draw that can be repeated from its own seeds", () => {
     expect(drawRandomFill(fill.drivers, fill.seeds[1], fill.seeds[2])).toEqual(
         fill
     );
+});
+
+it("replays a saved draw one shuffle at a time", () => {
+    const fill = drawRandomFill(drivers, 1700000000000, 1700000009999);
+    const steps = replayShuffles(fill);
+
+    expect(steps).toHaveLength(3);
+    // Each shuffle starts from the result of the one before.
+    const [, second] = replayShuffles({
+        drivers: steps[0],
+        seeds: fill.seeds.slice(1),
+    });
+    expect(second).toEqual(steps[2]);
+    expect(steps[2]).toEqual(fill.order);
+    expect(fill.drivers).toEqual(drivers);
+});
+
+// The dialog describes this exact algorithm; if this fails, a saved draw no
+// longer replays and the description may be wrong.
+it("keeps giving the same order for the same seeds", () => {
+    const cars = ["101", "102", "103", "104", "105", "106"];
+    expect(
+        replayShuffles({
+            drivers: cars,
+            seeds: [42, 1700000000000, 1700000009999],
+        })
+    ).toEqual([
+        ["103", "105", "106", "104", "101", "102"],
+        ["104", "103", "101", "106", "105", "102"],
+        ["102", "104", "106", "103", "105", "101"],
+    ]);
 });
 
 it("gives different orders at different times", () => {
