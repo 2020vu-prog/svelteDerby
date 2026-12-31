@@ -15,6 +15,7 @@ vi.mock("#src/stores.js", async () => {
         refreshOrgMap: vi.fn(),
     };
 });
+vi.mock("#src/utils.js", () => ({ refreshOrgRoles: vi.fn() }));
 vi.mock("svelte-spa-router", () => ({
     push: vi.fn(),
     pop: vi.fn(),
@@ -22,7 +23,8 @@ vi.mock("svelte-spa-router", () => ({
 }));
 
 import OrgSelection from "#src/OrgSelection.svelte";
-import { orgMap } from "#src/stores.js";
+import { orgMap, userEmail } from "#src/stores.js";
+import { refreshOrgRoles } from "#src/utils.js";
 
 afterEach(cleanup);
 
@@ -52,4 +54,10 @@ it("shows a plain list when nothing is open", async () => {
     await view.findByText("alpha");
     expect(view.queryByText("Open now")).toBeNull();
     expect(view.queryByText("All other organizations")).toBeNull();
+});
+
+it("loads global roles for a logged-in user", async () => {
+    userEmail.set("me@x.com");
+    render(OrgSelection);
+    expect(refreshOrgRoles).toHaveBeenCalledWith("*");
 });

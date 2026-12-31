@@ -8,6 +8,8 @@ vi.mock("#src/stores.js", () => ({
     theme: writable("blue"),
     setCacheKey: vi.fn(),
     pushMessage: vi.fn(),
+    orgMap: writable({}),
+    refreshOrgMap: vi.fn(),
 }));
 vi.mock("#src/eventDb.js", () => ({
     db: { EventConfig: { get: vi.fn() } },
@@ -19,7 +21,7 @@ vi.mock("svelte-spa-router", () => ({
 }));
 
 import EventAdd from "#src/EventAdd.svelte";
-import { raceConfig, axios } from "#src/stores.js";
+import { raceConfig, axios, orgMap } from "#src/stores.js";
 import { get } from "svelte/store";
 import { db } from "#src/eventDb.js";
 
@@ -81,4 +83,30 @@ it("discards settings if the event changes while loading", async () => {
     resolve(settings);
     await waitFor(() => expect(view.queryByDisplayValue("Race")).toBeNull());
     expect(view.queryByRole("button", { name: "Update" })).toBeNull();
+});
+
+it("starts a new event with its organization's options, still editable", async () => {
+    orgMap.set({
+        "Test Org": { lcl1: "false", pendingRule: "1Pair", paUri: "orgpa" },
+    });
+    const view = render(EventAdd, { params: { ...params, mode: "Add" } });
+    const paUri = await view.findByDisplayValue("orgpa");
+    const lcl1 = view.getByLabelText("LowCarLane1:");
+    expect(lcl1.checked).toBe(false);
+
+    await fireEvent.input(paUri, { target: { value: "" } });
+    await fireEvent.click(lcl1);
+    const name = view.getByPlaceholderText("Event Name");
+    await fireEvent.input(name, { target: { value: "Spring" } });
+    await fireEvent.keyUp(name);
+    await fireEvent.click(view.getByRole("button", { name: "Add" }));
+    expect(get(axios).post).toHaveBeenCalledWith(
+        "/api/addEventConfig",
+        expect.objectContaining({
+            name: "Spring",
+            paUri: "",
+            lcl1: "true",
+            pendingRule: "1Pair",
+        })
+    );
 });

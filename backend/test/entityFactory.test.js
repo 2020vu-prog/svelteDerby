@@ -299,3 +299,12 @@ describe("EntityFactory classKey contracts", () => {
         }
     );
 });
+
+test("OrgConfig keeps the organization's name", () => {
+    const entity = new EntityFactory({}).build({
+        PK: "OrgConfig",
+        orgIz: "testme",
+        orgName: "Test Me",
+    });
+    expect(entity.orgName).toBe("Test Me");
+});

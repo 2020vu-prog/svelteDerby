@@ -150,6 +150,30 @@ const routeMap = {
             );
         },
     },
+    // Permission is checked against the orgIz in the body. A new organization
+    // has no roles of its own, so creating one takes a global power role.
+    "/addOrg": {
+        permission: RoutePermission.POWER,
+        allowFrozen: true,
+        allowMissingTtl: true,
+        allowMissingOrgId: true,
+        h: async (event) => {
+            return buildResponse(
+                await eventConfigService.addOrg(JSON.parse(event.body))
+            );
+        },
+    },
+    "/updateOrg": {
+        permission: RoutePermission.POWER,
+        allowFrozen: true,
+        allowMissingTtl: true,
+        allowMissingOrgId: true,
+        h: async (event) => {
+            return buildResponse(
+                await eventConfigService.updateOrg(JSON.parse(event.body))
+            );
+        },
+    },
     "/addEventConfig": {
         permission: RoutePermission.POWER,
         allowFrozen: true, // not really allowing frozen, but skip edit.  race not yet existent.

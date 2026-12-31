@@ -31,6 +31,10 @@ function build(overrides = {}) {
         })),
         getEventConfigByIds: jest.fn(async () => null),
         addSingle: jest.fn(async (json) => ({ status: "ok", entity: json })),
+        addBulk: jest.fn(async ({ bulk }) => ({
+            status: "ok",
+            count: bulk.length,
+        })),
         flushEventCache: jest.fn(),
         putOpenEvent: jest.fn(async () => {}),
         ...overrides,
@@ -69,20 +73,136 @@ function build(overrides = {}) {
     };
 }
 
-describe("addOrgConfig", () => {
-    test("forces the key and saves under an org-scoped entity factory", async () => {
-        const { service, ddbUtils, requestContext, entityFactory } = build();
+const newOrg = {
+    orgIz: "NEW:1",
+    orgName: " New Org ",
+    lcl1: "false",
+    pendingRule: "1Pair",
+    paUri: "u",
+    defaultTTL: 172800,
+    powerUserEmail: " p@x.com ",
+    powerUserDisplayName: "Pat",
+};
+const noOrg = { ddbQueryPkSk: jest.fn(async () => null) };
 
-        await service.addOrgConfig({ orgIz: ORG_IZ, paUri: "u" });
+describe("addOrg", () => {
+    test("saves the organization with its power user, outside any event", async () => {
+        const { service, ddbUtils, entityFactory } = build(noOrg);
 
-        expect(entityFactory.copyWith).toHaveBeenCalledWith({ orgIz: ORG_IZ });
-        expect(requestContext.withEntityFactory).toHaveBeenCalledTimes(1);
-        expect(ddbUtils.addSingle).toHaveBeenCalledWith({
-            orgIz: ORG_IZ,
-            paUri: "u",
-            PK: "OrgConfig",
-            SK: ORG_IZ,
+        await expect(service.addOrg({ ...newOrg })).resolves.toEqual({
+            status: "ok",
+            orgIz: "NEW:1",
         });
+
+        expect(entityFactory.copyWith).toHaveBeenCalledWith({
+            orgIz: "NEW:1",
+            orgId: undefined,
+            TTL: undefined,
+        });
+        expect(ddbUtils.addBulk).toHaveBeenCalledWith({
+            bulk: [
+                {
+                    PK: "NEW:1:OrgPerm",
+                    SK: "p@x.com",
+                    displayName: "Pat",
+                    roleList: ["power"],
+                },
+                {
+                    PK: "OrgConfig",
+                    SK: "NEW:1",
+                    orgName: "New Org",
+                    lcl1: "false",
+                    pendingRule: "1Pair",
+                    paUri: "u",
+                    defaultTTL: 172800,
+                },
+            ],
+        });
+    });
+
+    test.each([
+        ["orgIz", undefined],
+        ["orgIz", "has space"],
+        ["orgIz", "has.dot"],
+        ["orgName", " "],
+        ["orgName", undefined],
+        ["powerUserEmail", undefined],
+        ["powerUserEmail", "nobody"],
+        ["powerUserDisplayName", " "],
+        ["lcl1", "maybe"],
+        ["pendingRule", "2Race"],
+        ["defaultTTL", 60],
+        ["defaultTTL", "86400"],
+    ])("rejects %s = %j", async (field, value) => {
+        const { service, ddbUtils } = build(noOrg);
+
+        await expect(
+            service.addOrg({ ...newOrg, [field]: value })
+        ).resolves.toMatchObject({ statusCode: 400 });
+        expect(ddbUtils.addBulk).not.toHaveBeenCalled();
+    });
+
+    test("keeps events for 14 days unless told otherwise", async () => {
+        const { service, ddbUtils } = build(noOrg);
+
+        await service.addOrg({ ...newOrg, defaultTTL: undefined });
+
+        expect(ddbUtils.addBulk.mock.calls[0][0].bulk[1].defaultTTL).toBe(
+            14 * 86400
+        );
+    });
+
+    test("does not overwrite an existing organization", async () => {
+        const { service, ddbUtils } = build();
+
+        await expect(service.addOrg({ ...newOrg })).resolves.toMatchObject({
+            statusCode: 409,
+        });
+        expect(ddbUtils.addBulk).not.toHaveBeenCalled();
+    });
+
+    test("reports a failed write", async () => {
+        const { service } = build({
+            ...noOrg,
+            addBulk: jest.fn(async () => ({ status: "ok", count: 0 })),
+        });
+
+        await expect(service.addOrg({ ...newOrg })).resolves.toMatchObject({
+            statusCode: 500,
+        });
+    });
+});
+
+describe("updateOrg", () => {
+    test("changes only the supplied options", async () => {
+        const { service, ddbUtils } = build();
+
+        await expect(
+            service.updateOrg({ orgIz: ORG_IZ, orgName: "N", paUri: "" })
+        ).resolves.toMatchObject({ status: "ok" });
+        expect(ddbUtils.addBulk).toHaveBeenCalledWith({
+            bulk: [
+                {
+                    PK: "OrgConfig",
+                    SK: ORG_IZ,
+                    orgName: "N",
+                    paUri: "",
+                    defaultTTL: 600,
+                },
+            ],
+        });
+    });
+
+    test("rejects a missing organization and an empty name", async () => {
+        const missing = build(noOrg);
+        await expect(
+            missing.service.updateOrg({ orgIz: ORG_IZ, orgName: "N" })
+        ).resolves.toMatchObject({ statusCode: 404 });
+        expect(missing.ddbUtils.addBulk).not.toHaveBeenCalled();
+
+        await expect(
+            build().service.updateOrg({ orgIz: ORG_IZ, orgName: "" })
+        ).resolves.toMatchObject({ statusCode: 400 });
     });
 });
 
@@ -219,6 +339,32 @@ describe("addEventConfig", () => {
         await service.addEventConfig(event({ ...newEvent, paUri: "mine" }));
 
         expect(ddbUtils.addSingle.mock.calls[0][0].paUri).toBe("mine");
+    });
+
+    test("takes omitted options from the org, and keeps supplied ones", async () => {
+        const org = {
+            ddbQueryPkSk: jest.fn(async () => ({
+                paUri: "orgpa",
+                lcl1: false,
+                pendingRule: "1Pair",
+            })),
+        };
+        const omitted = build(org);
+        await omitted.service.addEventConfig(event(newEvent));
+        expect(omitted.ddbUtils.addSingle.mock.calls[0][0]).toMatchObject({
+            paUri: "orgpa",
+            lcl1: "false",
+            pendingRule: "1Pair",
+        });
+
+        const options = { paUri: "", lcl1: "true", pendingRule: "1Race" };
+        const supplied = build(org);
+        await supplied.service.addEventConfig(
+            event({ ...newEvent, ...options })
+        );
+        expect(supplied.ddbUtils.addSingle.mock.calls[0][0]).toMatchObject(
+            options
+        );
     });
 
     test("an org without a default ttl gets one day", async () => {

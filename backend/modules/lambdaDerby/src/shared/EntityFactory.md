@@ -28,17 +28,16 @@ Creates the default request factory from the authenticated request:
 
 This is the normal factory for most event-scoped writes.
 
-### `addOrgConfig`
+### `addOrg` and `updateOrg`
 
-Temporarily replaces the request factory with one scoped to the org being
+Temporarily replace the request factory with one scoped to the org being
 created or updated:
 
-- forces `PK = "OrgConfig"` and `SK = json.orgIz`
-- preserves `by`
 - preserves `byEmail` so `byH` can still be derived
 - sets `orgIz` to the org being written
+- removes `orgId` and `TTL`, so org records don't expire with an event
 
-This is needed because `OrgConfig` is org-scoped, not event-scoped.
+`addOrg` writes the `OrgConfig` and the first power user's `OrgPerm` together.
 
 ### `addEventConfig`
 
@@ -111,7 +110,7 @@ copyWith(propOverrides = {}) {
 ```
 
 This is appropriate when a call site needs the same request context with a small
-scope change, such as changing `orgIz` for `addOrgConfig` or changing `orgId`
+scope change, such as changing `orgIz` for `addOrg` or changing `orgId`
 and `TTL` for `addEventConfig`.
 
 Passing `undefined` deletes an inherited override:

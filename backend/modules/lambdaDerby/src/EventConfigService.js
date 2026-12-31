@@ -2,6 +2,48 @@
 const log = require("loglevel");
 const { PublishCommand: SnsPublishCommand } = require("@aws-sdk/client-sns");
 const { getSourceName } = require("./utils");
+const RoleName = require("./shared/RoleName.js");
+
+const ORG_CONFIG_PK = "OrgConfig";
+// Event ids are `${orgIz}.${suffix}`, so an orgIz can't contain a dot.
+const ORG_IZ_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:_-]*$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
+// Events freeze an hour before their TTL.
+const MIN_EVENT_TTL_SECONDS = 2 * 3600;
+const NEW_ORG_EVENT_TTL_SECONDS = 14 * 24 * 3600;
+
+const badRequest = (error) => ({ statusCode: 400, error });
+
+/** Validates and picks the organization options present in a request. */
+function parseOrgOptions(json) {
+    const options = {};
+    if (json.orgName !== undefined) {
+        options.orgName = String(json.orgName).trim();
+    }
+    if (json.paUri !== undefined) options.paUri = String(json.paUri).trim();
+    if (json.lcl1 !== undefined) {
+        options.lcl1 = String(json.lcl1);
+        if (!["true", "false"].includes(options.lcl1)) {
+            return { error: "Invalid lcl1" };
+        }
+    }
+    if (json.pendingRule !== undefined) {
+        options.pendingRule = json.pendingRule;
+        if (!["1Race", "1Pair"].includes(options.pendingRule)) {
+            return { error: "Invalid pendingRule" };
+        }
+    }
+    if (json.defaultTTL !== undefined) {
+        options.defaultTTL = json.defaultTTL;
+        if (
+            !Number.isInteger(options.defaultTTL) ||
+            options.defaultTTL < MIN_EVENT_TTL_SECONDS
+        ) {
+            return { error: "Invalid defaultTTL" };
+        }
+    }
+    return { options };
+}
 
 class EventConfigService {
     constructor({
@@ -22,20 +64,87 @@ class EventConfigService {
         this.orgUserService = orgUserService;
     }
 
-    async addOrgConfig(json) {
-        log.debug("addOrgConfig: " + JSON.stringify(json));
-        json.PK = "OrgConfig"; // force
-        json.SK = json.orgIz; // force
-        const orgConfigEntityFactory = this.requestContext
-            .getEntityFactory()
-            .copyWith({
-                orgIz: json.orgIz,
-            });
+    /**
+     * Creates an organization together with its first power user. The route's
+     * permission check runs against the new, still unused orgIz, so only users
+     * with a global power role get here.
+     */
+    async addOrg(json) {
+        const orgIz = String(json.orgIz || "");
+        const email = String(json.powerUserEmail || "").trim();
+        const displayName = String(json.powerUserDisplayName || "").trim();
 
-        return await this.requestContext.withEntityFactory(
-            orgConfigEntityFactory,
-            () => this.ddbUtils.addSingle(json)
+        if (!ORG_IZ_PATTERN.test(orgIz)) {
+            return badRequest(
+                "Organization ID may only contain letters, numbers, colons, dashes and underscores"
+            );
+        }
+        if (!EMAIL_PATTERN.test(email) || !displayName) {
+            return badRequest(
+                "A power user email and display name are required"
+            );
+        }
+        const { error, options } = parseOrgOptions(json);
+        if (error) return badRequest(error);
+        if (!options.orgName) {
+            return badRequest("Organization name is required");
+        }
+        if (await this.ddbUtils.ddbQueryPkSk(ORG_CONFIG_PK, orgIz)) {
+            return { statusCode: 409, error: "Organization already exists" };
+        }
+
+        return await this.saveOrgRecords(orgIz, [
+            {
+                PK: `${orgIz}:OrgPerm`,
+                SK: email,
+                displayName,
+                roleList: [RoleName.POWER],
+            },
+            {
+                defaultTTL: NEW_ORG_EVENT_TTL_SECONDS,
+                ...options,
+                PK: ORG_CONFIG_PK,
+                SK: orgIz,
+            },
+        ]);
+    }
+
+    /** Updates the supplied options of an existing organization. */
+    async updateOrg(json) {
+        const { error, options } = parseOrgOptions(json);
+        if (error) return badRequest(error);
+        if (options.orgName === "") {
+            return badRequest("Organization name is required");
+        }
+        const orgConfig = await this.ddbUtils.ddbQueryPkSk(
+            ORG_CONFIG_PK,
+            json.orgIz
         );
+        if (!orgConfig) {
+            return { statusCode: 404, error: "Organization not found" };
+        }
+        return await this.saveOrgRecords(json.orgIz, [
+            { ...orgConfig, ...options, PK: ORG_CONFIG_PK, SK: json.orgIz },
+        ]);
+    }
+
+    // Organization records must not inherit the request's event: its TTL would
+    // expire them, and its orgId would send them to that event's clients.
+    async saveOrgRecords(orgIz, records) {
+        const entityFactory = this.requestContext.getEntityFactory().copyWith({
+            orgIz,
+            orgId: undefined,
+            TTL: undefined,
+        });
+        // addBulk, unlike addSingle, reports a failed write through its count.
+        const { count } = await this.requestContext.withEntityFactory(
+            entityFactory,
+            () => this.ddbUtils.addBulk({ bulk: records })
+        );
+        if (count !== records.length) {
+            return { statusCode: 500, error: "Unable to save organization" };
+        }
+        return { status: "ok", orgIz };
     }
     async addNewEventPushSns(orgId, json) {
         const AddEventSnsArn = process.env.AddEventSnsArn;
@@ -113,10 +222,14 @@ class EventConfigService {
         json.PK = "EventConfig"; // force
         json.SK = json.orgIz + ":" + json.orgId; // force
 
-        if (!json.paUri) {
-            json.paUri = orgConfig.paUri;
-        } else {
-            log.debug("addEventConfig: using api paUri: ");
+        // Options the request leaves out come from the organization. An empty
+        // paUri is a choice (no PA channel), not an omission.
+        if (json.paUri === undefined) json.paUri = orgConfig.paUri;
+        if (json.lcl1 === undefined && orgConfig.lcl1 !== undefined) {
+            json.lcl1 = String(orgConfig.lcl1);
+        }
+        if (json.pendingRule === undefined && orgConfig.pendingRule) {
+            json.pendingRule = orgConfig.pendingRule;
         }
 
         log.debug(

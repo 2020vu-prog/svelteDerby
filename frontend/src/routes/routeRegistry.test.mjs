@@ -323,3 +323,20 @@ test("direct event routes check the organization in the route", () => {
         false
     );
 });
+
+test("adding an organization takes a global role, updating takes that organization's", () => {
+    const add = routeRegistry.match("/orgAdd");
+    const update = routeRegistry.match("/orgUpdate/TestOrg");
+    const orgPower = context([RoleName.POWER]);
+    const globalPower = context([], {
+        raceConfig: {},
+        roleMap: { "user@example.com": { "*": [RoleName.POWER] } },
+    });
+    assert.equal(canAccessRoute(add, orgPower), false);
+    assert.equal(canAccessRoute(add, globalPower), true);
+    assert.equal(canAccessRoute(update, orgPower), true);
+    assert.equal(
+        canAccessRoute(routeRegistry.match("/orgUpdate/OtherOrg"), orgPower),
+        false
+    );
+});

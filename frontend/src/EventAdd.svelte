@@ -7,7 +7,10 @@
         raceConfig,
         setCacheKey,
         pushMessage,
+        orgMap,
+        refreshOrgMap,
     } from "#src/stores.js";
+    import { getOrgOptions } from "#src/orgOptions.js";
     import { push, pop, replace } from "svelte-spa-router";
     import { onMount } from "svelte";
     const { v4: uuidv4 } = require("uuid");
@@ -38,6 +41,7 @@
 
     $: updateBlocked = params.mode === "Update" && !updateTargetValid;
 
+    let loadingOrgOptions = params.mode === "Add";
     var submitDisabled = true;
     var submitSpinning = false;
 
@@ -102,7 +106,6 @@
                 submitSpinning = false;
                 log.debug("addEventConfig failed: " + err);
             });
-        orgForm = getDefaultOrgForm();
     }
     var orgForm = {};
     const getDefaultOrgForm = () => {
@@ -116,9 +119,22 @@
     onMount(async () => {
         log.debug(`EventAdd mode: ${params.mode}`);
         log.debug(`EventAdd orgIz: ${params.orgIz}`);
+        await loadOrgOptions();
         await refreshDataFromDb();
         mounted = true;
+        syncAddButton();
     });
+    // A new event starts with its organization's options.
+    async function loadOrgOptions() {
+        if (params.mode !== "Add") return;
+        // Skip the cached list: its options can be half an hour old.
+        await refreshOrgMap(String(Date.now()));
+        const { lcl1, pending1Race, paUri } = getOrgOptions(
+            $orgMap[params.orgIz]
+        );
+        orgForm = { ...orgForm, lcl1, pending1Race, paUri };
+        loadingOrgOptions = false;
+    }
     async function refreshDataFromDb(trigger) {
         if (params.mode !== "Update") return;
 
@@ -186,6 +202,7 @@
         <input
             type="text"
             bind:value={orgForm.paUri}
+            disabled={loadingOrgOptions}
             placeholder="Zello Channel"
             on:keyup={() => {
                 syncAddButton();
@@ -200,6 +217,7 @@
             id="lcl1"
             on:change={syncAddButton()}
             bind:checked={orgForm.lcl1}
+            disabled={loadingOrgOptions}
         />
     </label>
     <label>
@@ -209,6 +227,7 @@
             class="big"
             id="pending1Race"
             bind:checked={orgForm.pending1Race}
+            disabled={loadingOrgOptions}
         />
     </label>
     <SpinnerButton

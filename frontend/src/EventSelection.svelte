@@ -24,7 +24,13 @@
 
     import OrgName from "#src/OrgName.svelte";
     import { onMount, tick } from "svelte";
-    import { replace } from "svelte-spa-router";
+    import { push, replace } from "svelte-spa-router";
+    import { faEdit } from "@fortawesome/free-solid-svg-icons/faEdit";
+    import Icon from "fa-svelte";
+    import {
+        createPermissionStore,
+        RoutePermission,
+    } from "#src/routes/frontendPermissions.js";
     import {
         location as ssrLocation,
         querystring,
@@ -34,6 +40,8 @@
     import { refreshOrgRoles } from "#src/utils.js";
 
     export let params = {};
+
+    $: canEditOrg = createPermissionStore(RoutePermission.POWER, params.orgIz);
 
     let waitingForReloadBeginMs = 0;
     var currentViewMode = "Unknown";
@@ -237,6 +245,17 @@
     <h4>
         EventSelection for
         <OrgName orgIz={params.orgIz} />
+        {#if $canEditOrg}
+            <button
+                type="button"
+                class="btn btn-link"
+                aria-label="Edit organization"
+                on:click={() =>
+                    push(`/orgUpdate/${encodeURIComponent(params.orgIz)}`)}
+            >
+                <Icon icon={faEdit} />
+            </button>
+        {/if}
     </h4>
 
     <p></p>

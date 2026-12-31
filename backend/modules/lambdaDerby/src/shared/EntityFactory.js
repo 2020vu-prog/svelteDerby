@@ -192,6 +192,7 @@ const OrgConfigLit = "OrgConfig";
 entityFactories[OrgConfigLit] = class OrgConfig extends EntityBase {
     static members = [
         "orgIz",
+        "orgName",
         "lcl1", // lowCarlane1
         "pendingRule", // "1Race", "1Pair"
         "defaultTTL",

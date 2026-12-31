@@ -1,81 +1,187 @@
 <script>
-    import log from "loglevel";
-
-    import { axios, raceConfig } from "#src/stores.js";
-    import { push, pop, replace } from "svelte-spa-router";
     import { onMount } from "svelte";
+    import { pop } from "svelte-spa-router";
+    import SpinnerButton from "#src/SpinnerButton.svelte";
+    import {
+        axios,
+        orgMap,
+        pushMessage,
+        raceConfig,
+        refreshOrgMap,
+        setCacheKey,
+    } from "#src/stores.js";
+    import { getOrgOptions } from "#src/orgOptions.js";
 
-    var mounted = false;
+    /** `orgIz` is set when updating an existing organization. */
+    export let params = {};
+
+    const NEW_ORG_EVENT_DAYS = 14;
+    const updateOrgIz = params?.orgIz;
+    const mode = updateOrgIz ? "Update" : "Add";
+
+    let loading = Boolean(updateOrgIz);
+    let loadFailed = false;
+    let submitting = false;
+    let form = {
+        orgIz: updateOrgIz || "",
+        orgName: "",
+        powerUserEmail: "",
+        powerUserDisplayName: "",
+        ...getOrgOptions(),
+        eventDays: NEW_ORG_EVENT_DAYS,
+    };
+
+    $: complete =
+        form.orgName.trim() &&
+        form.eventDays > 0 &&
+        (updateOrgIz ||
+            (form.orgIz.trim() &&
+                form.powerUserEmail.trim() &&
+                form.powerUserDisplayName.trim()));
+
     onMount(async () => {
-        mounted = true;
+        if (!updateOrgIz) return;
+        // Skip the cached list: saving old options would undo newer changes.
+        const orgs = await refreshOrgMap(String(Date.now()));
+        const orgConfig = orgs?.[updateOrgIz];
+        if (orgConfig) {
+            form = {
+                ...form,
+                ...getOrgOptions(orgConfig),
+                orgName: orgConfig.orgName || updateOrgIz,
+            };
+        } else {
+            loadFailed = true;
+        }
+        loading = false;
     });
 
     async function handleSubmit() {
-        syncAddButton();
-
-        log.debug("Adding:" + JSON.stringify(orgForm));
-
+        if (!complete || submitting) return;
         const req = {
-            orgId: $raceConfig.orgId,
-            orgIz: $raceConfig.orgIz,
-            lcl1: String(orgForm.lcl1),
-            name: orgForm.name,
+            orgIz: updateOrgIz || form.orgIz.trim(),
+            orgName: form.orgName.trim(),
+            paUri: form.paUri.trim(),
+            lcl1: String(form.lcl1),
+            pendingRule: form.pending1Race ? "1Race" : "1Pair",
+            defaultTTL: Math.round(form.eventDays * 86400),
         };
+        if (!updateOrgIz) {
+            req.powerUserEmail = form.powerUserEmail.trim();
+            req.powerUserDisplayName = form.powerUserDisplayName.trim();
+        }
 
-        $axios
-            .post($raceConfig.baseUrl + "/addOrg", req)
-            .then((response) => {
-                log.debug("addOrg axios success");
-                pop();
-            })
-            .catch((err) => {
-                log.debug("addOrg failed: " + err);
+        submitting = true;
+        try {
+            const path = updateOrgIz ? "/updateOrg" : "/addOrg";
+            const { data } = await $axios.post($raceConfig.baseUrl + path, req);
+            if (data?.status !== "ok") {
+                throw new Error(data?.error || "Unexpected response");
+            }
+        } catch (err) {
+            pushMessage({
+                text: `Organization [${mode}] failed: ${
+                    err.response?.data?.error || err.message
+                }`,
+                type: "error",
             });
-        orgForm.name = "";
-        orgForm.lcl1 = true;
-    }
-    const orgForm = {
-        name: "",
-        lcl1: true,
-    };
-
-    const syncAddButton = () => {
-        if (!mounted) {
+            submitting = false;
             return;
         }
-        if (orgForm.name != "" && orgForm.name != undefined) {
-            log.debug("name: " + orgForm.name);
-            document.getElementById("formSubmitButton").disabled = false;
-        } else {
-            document.getElementById("formSubmitButton").disabled = true;
-        }
-    };
+        pushMessage({
+            text: `Organization [${mode}] Complete.`,
+            type: "success",
+        });
+        setCacheKey(new Date().getTime()); // show the change in this browser
+        await refreshOrgMap();
+        pop();
+    }
 </script>
 
-<h3>Add Organization</h3>
+<h3>{mode} Organization</h3>
 
-<form on:submit|preventDefault={handleSubmit}>
-    <label>
-        Name:
-        <input
-            id="name"
-            type="text"
-            bind:value={orgForm.name}
-            placeholder="Organization Name"
-            on:keyup={() => {
-                syncAddButton();
-            }}
-        />
-    </label>
-    <label>
-        LowCarLane1:
-        <input
-            type="checkbox"
-            class="big"
-            id="lcl1"
-            on:change={syncAddButton()}
-            bind:checked={orgForm.lcl1}
-        />
-    </label>
-    <button id="formSubmitButton" type="submit" disabled>Add</button>
-</form>
+{#if loading}
+    <SpinnerButton disabled={true} spinning={true}>
+        Loading Organization
+    </SpinnerButton>
+{:else if loadFailed}
+    <p>Unable to load organization [{updateOrgIz}].</p>
+{:else}
+    <form on:submit|preventDefault={handleSubmit}>
+        <label>
+            Organization ID (cannot be changed later):
+            <input
+                type="text"
+                bind:value={form.orgIz}
+                disabled={Boolean(updateOrgIz)}
+                placeholder="IL:CHI2"
+            />
+        </label>
+        <label>
+            Name:
+            <input
+                type="text"
+                bind:value={form.orgName}
+                placeholder="Organization Name"
+            />
+        </label>
+
+        {#if !updateOrgIz}
+            <h5>Power User</h5>
+            <label>
+                Email:
+                <input
+                    type="text"
+                    bind:value={form.powerUserEmail}
+                    placeholder="user@example.com"
+                />
+            </label>
+            <label>
+                Display Name:
+                <input
+                    type="text"
+                    bind:value={form.powerUserDisplayName}
+                    placeholder="Display Name"
+                />
+            </label>
+        {/if}
+
+        <h5>Defaults for New Events</h5>
+        <label>
+            PA Channel:
+            <input
+                type="text"
+                bind:value={form.paUri}
+                placeholder="Zello Channel"
+            />
+        </label>
+        <label>
+            LowCarLane1:
+            <input type="checkbox" class="big" bind:checked={form.lcl1} />
+        </label>
+        <label>
+            Limit Pending 1 Race At a Time:
+            <input
+                type="checkbox"
+                class="big"
+                bind:checked={form.pending1Race}
+            />
+        </label>
+        <label>
+            Days Until Archived:
+            <input
+                type="number"
+                min="1"
+                step="any"
+                bind:value={form.eventDays}
+            />
+        </label>
+        <SpinnerButton
+            disabled={!complete}
+            onClick={handleSubmit}
+            spinning={submitting}
+        >
+            {mode}
+        </SpinnerButton>
+    </form>
+{/if}

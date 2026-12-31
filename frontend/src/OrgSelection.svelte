@@ -20,6 +20,9 @@
         refreshOrgMap,
     } from "#src/stores.js";
 
+    import { refreshOrgRoles } from "#src/utils.js";
+    const { GLOBAL_ORG_IZ } = require("#src/routes/routeDefinitions.js");
+
     let loadingOrgs = true;
     let orgLoadRequest = 0;
     let loadedForEmail;
@@ -28,6 +31,8 @@
     $: if ($userEmail !== loadedForEmail) {
         loadedForEmail = $userEmail;
         loadOrgMap();
+        // Decides whether the add button is shown.
+        if ($userEmail) refreshOrgRoles(GLOBAL_ORG_IZ);
     }
 
     $: {

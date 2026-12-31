@@ -468,10 +468,9 @@ export function getOrgName(orgIz) {
     } else return orgIz;
 }
 
-export async function refreshOrgMap() {
+export async function refreshOrgMap(cacheKey = getCacheKey()) {
     log.debug("refreshOrgMap: begin");
     log.debug("refreshOrgMap ga:", getAxios);
-    const cacheKey = getCacheKey();
     const axios2 = getStore(getAxios);
     log.debug("refreshOrgMap a2:", axios2);
     const axios3 = await axios2();

@@ -6,6 +6,12 @@ const MenuSection = Object.freeze({ ADMIN: "admin", GENERAL: "general" });
 const RouteAction = Object.freeze({ MATERIAL_ADD: "materialAdd" });
 
 /**
+ * Role lookup key for permissions that apply outside any one organization. No
+ * organization can have this id, so the server returns only global roles.
+ */
+const GLOBAL_ORG_IZ = "*";
+
+/**
  * Creates metadata for a general-navigation menu entry.
  *
  * @param {string|function(import("#src/routes/routeRegistry.js").RouteContext): string} label
@@ -188,6 +194,7 @@ const routeDefinitions = [
         path: "/eventSelection/:orgIz",
         component: "EventSelection",
         permission: RoutePermission.PUBLIC,
+        permissionOrgIz: ({ params }) => params.orgIz,
         action: materialAdd(
             ({ params }) => `/eventAdd/${encodeURIComponent(params.orgIz)}/Add`,
             {
@@ -233,6 +240,7 @@ const routeDefinitions = [
         path: "/orgSelection",
         component: "OrgSelection",
         permission: RoutePermission.PUBLIC,
+        permissionOrgIz: GLOBAL_ORG_IZ,
         menu: generalMenu("Watch Different Event", 60, {
             requiresEvent: false,
         }),
@@ -243,6 +251,14 @@ const routeDefinitions = [
         path: "/orgAdd",
         component: "OrgAdd",
         permission: RoutePermission.POWER,
+        permissionOrgIz: GLOBAL_ORG_IZ,
+    },
+    {
+        id: "orgUpdate",
+        path: "/orgUpdate/:orgIz",
+        component: "OrgAdd",
+        permission: RoutePermission.POWER,
+        permissionOrgIz: ({ params }) => params.orgIz,
     },
     {
         id: "about",
@@ -433,4 +449,9 @@ routeDefinitions.find((route) => route.id === "raceStandings").menuAliases = [
     { ...generalMenu("Pending Races", 40), to: "/RsList/Pending" },
 ];
 
-module.exports = { MenuSection, RouteAction, routeDefinitions };
+module.exports = {
+    GLOBAL_ORG_IZ,
+    MenuSection,
+    RouteAction,
+    routeDefinitions,
+};
