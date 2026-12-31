@@ -49,6 +49,9 @@ it("shows the draw when the dice is selected", async () => {
     expect(view.getByRole("row", { name: "01A 101" })).toBeInTheDocument();
     expect(view.getByRole("row", { name: "01B Bye" })).toBeInTheDocument();
     expect(view.queryByText(/no longer match/)).toBeNull();
+    expect(view.getByText(/The chart defines the order/)).toHaveTextContent(
+        "With 1 car in 2 positions, the byes have to be 01B."
+    );
 });
 
 it("says which positions no longer match the draw", async () => {
@@ -81,4 +84,15 @@ it("says so when the saved order cannot be repeated", async () => {
     const view = await openDetails({ ...props.fill, order: ["999"] });
 
     expect(view.getByText(/gives a different order/)).toBeInTheDocument();
+});
+
+it("does not mention required byes when every position has a car", async () => {
+    positions.list = [];
+    const view = await openDetails({
+        ...props.fill,
+        drivers: ["101", "102"],
+        order: ["101", "102"],
+    });
+
+    expect(view.queryByText(/the byes have to be/)).toBeNull();
 });

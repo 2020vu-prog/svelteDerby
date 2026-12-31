@@ -1,5 +1,6 @@
 <script>
     import { faDice } from "@fortawesome/free-solid-svg-icons/faDice";
+    import { faSearch } from "@fortawesome/free-solid-svg-icons/faSearch";
     import Icon from "fa-svelte";
     import { db } from "#src/eventDb.js";
     import { Modal, ModalBody, ModalHeader } from "#src/ui/index.js";
@@ -26,6 +27,7 @@
     ];
 
     $: drawnSlots = getDrawnSlots(fill, seedSlots);
+    $: byeSlots = drawnSlots.filter(({ car }) => !car).map(({ slot }) => slot);
     $: shuffles = replayShuffles(fill);
     $: replayMatches = shuffles.at(-1)?.join() === fill.order.join();
 
@@ -49,6 +51,7 @@
     on:click={open}
 >
     <Icon icon={faDice} />
+    <span class="magnifier"><Icon icon={faSearch} /></span>
 </button>
 
 <Modal isOpen={isOpen} toggle={close}>
@@ -106,8 +109,16 @@
                 </ul>
             </li>
             <li>
-                The final order fills the chart's starting positions in the
-                order listed above. Positions left over are byes.
+                The chart defines the order its starting positions are filled
+                in, which is the order listed above. The shuffled cars go in
+                from the top, and any positions left over are byes.
+                {#if byeSlots.length}
+                    With {fill.order.length}
+                    {fill.order.length === 1 ? "car" : "cars"} in {drawnSlots.length}
+                    positions, the byes have to be
+                    <code>{byeSlots.join(", ")}</code>. That is set by the
+                    chart, not by the draw.
+                {/if}
             </li>
         </ol>
         <p>
@@ -159,11 +170,23 @@
 
 <style>
     .random-fill {
+        position: relative;
         padding: 0 0.5rem;
         border: 0;
         background: none;
         color: inherit;
         font-size: 1.5rem;
+        line-height: 1;
+    }
+    /* Over the dice's corner, to tell it from the dice that fills a chart. */
+    .magnifier {
+        position: absolute;
+        right: 0;
+        bottom: -0.3rem;
+        padding: 0.1rem;
+        border-radius: 50%;
+        background: white;
+        font-size: 0.9rem;
         line-height: 1;
     }
     .changed {
