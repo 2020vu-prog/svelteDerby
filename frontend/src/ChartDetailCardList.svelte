@@ -169,6 +169,8 @@
 <ChartHeaderViewToggle
     chartId={params.chartId}
     title={`Chart Name: ${bmdFromDexie.bracketName}`}
+    fill={bmdFromDexie.fill}
+    seedSlots={brackets2.seeds}
 />
 <CarFilter />
 

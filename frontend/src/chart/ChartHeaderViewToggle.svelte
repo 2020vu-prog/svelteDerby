@@ -6,9 +6,13 @@
         CHART_VIEW_SELECTION_KEY,
         getSelectedChartView,
     } from "#src/chart/ChartViewSelection.js";
+    import RandomFillInfo from "#src/chart/RandomFillInfo.svelte";
 
     export let chartId = "";
     export let title = "";
+    // The saved random draw, if the chart was filled by one.
+    export let fill = undefined;
+    export let seedSlots = [];
 
     const chartViewSelectionCounter = persistable(CHART_VIEW_SELECTION_KEY, 0);
 
@@ -49,7 +53,9 @@
             {title}
         </span>
     </h3>
-    <slot />
+    {#if fill && seedSlots?.length}
+        <RandomFillInfo chartId={chartId} fill={fill} seedSlots={seedSlots} />
+    {/if}
 </div>
 
 <style>

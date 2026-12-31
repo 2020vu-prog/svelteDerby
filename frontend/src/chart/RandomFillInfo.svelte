@@ -16,10 +16,13 @@
     let isOpen = false;
     let changedSlots = [];
 
-    const seedSources = [
-        "fixed constant",
-        "when the chart was last saved before the draw, in ms since 1970",
-        "when the draw was made, in ms since 1970",
+    const formatTime = (ms) => new Date(ms).toLocaleString();
+
+    $: [, chartAt, drawnAt] = fill.seeds;
+    $: seedSources = [
+        "a fixed constant",
+        `the chart was last saved ${formatTime(chartAt)}`,
+        `the draw was made ${formatTime(drawnAt)}`,
     ];
 
     $: drawnSlots = getDrawnSlots(fill, seedSlots);
@@ -53,7 +56,7 @@
     <ModalBody>
         <p>
             Starting positions were drawn at random on
-            {new Date(fill.at).toLocaleString()}.
+            {formatTime(fill.at)}.
         </p>
         {#if changedSlots.length}
             <p class="changed">
@@ -74,6 +77,13 @@
         </table>
 
         <h6>How the draw works</h6>
+        <p>
+            The draw is deterministic: for the same cars, the order depends only
+            on two times, when the chart was last saved before the draw (<strong
+                >{formatTime(chartAt)}</strong
+            >) and when the draw was made (<strong>{formatTime(drawnAt)}</strong
+            >). The same cars and times always give the same order.
+        </p>
         <ol class="steps">
             <li>
                 The selected car numbers are sorted as text, so the order they
@@ -83,7 +93,8 @@
             <li>
                 The draw is a composition of {fill.seeds.length} shuffles, each applied
                 to the result of the one before. Each has its own seed, and changing
-                any seed can change the final order:
+                any seed can change the final order. The times are used as milliseconds
+                since 1970:
                 <ul>
                     {#each fill.seeds as seed, i}
                         <li>

@@ -70,6 +70,10 @@ it("shows the seeds and confirms the draw can be repeated", async () => {
         expect(view.getByText(String(seed))).toBeInTheDocument();
     }
     expect(view.getByText(/got the same order/)).toBeInTheDocument();
+    const summary = view.getByText(/The draw is deterministic/);
+    for (const time of props.fill.seeds.slice(1)) {
+        expect(summary).toHaveTextContent(new Date(time).toLocaleString());
+    }
 });
 
 it("says so when the saved order cannot be repeated", async () => {

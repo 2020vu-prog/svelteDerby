@@ -46,6 +46,8 @@
 <ChartHeaderViewToggle
     chartId={params.chartId}
     title={`Chart Name: ${bracketMeta.bracketName || "Loading..."}`}
+    fill={bracketMeta.fill}
+    seedSlots={chartJson?.seeds}
 />
 
 {#if loadError}
