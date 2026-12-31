@@ -4,6 +4,9 @@ import { writable } from "svelte/store";
 
 vi.mock("#src/stores.js", () => ({
     doRefreshBlocks: writable(0),
+    nextOnBlockKey: writable({}),
+    racePhaseMap: writable({}),
+    standingsMap: writable({}),
 }));
 vi.mock("#src/utils.js", () => ({
     parseHeatPos: vi.fn((position) => [position, position]),

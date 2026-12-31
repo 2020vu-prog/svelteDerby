@@ -4,6 +4,9 @@ import { writable } from "svelte/store";
 
 vi.mock("#src/stores.js", () => ({
     doRefreshBlocks: writable(0),
+    nextOnBlockKey: writable({}),
+    racePhaseMap: writable({}),
+    standingsMap: writable({}),
     driverMap: writable({}),
 }));
 vi.mock("#src/eventDb.js", () => ({ db: {} }));

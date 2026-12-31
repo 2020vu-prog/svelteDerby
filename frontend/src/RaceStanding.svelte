@@ -1,4 +1,5 @@
 <script>
+    import "#src/Charts.css";
     import log from "loglevel";
 
     import {
@@ -13,6 +14,7 @@
     import CarAndDriver from "#src/CarAndDriver.svelte";
     import EllipsisButton from "#src/EllipsisButton.svelte";
     import ComponentToolbar from "#src/ComponentToolBar.svelte";
+    import { raceOnBlocks } from "#src/racePhaseStatus.js";
     import { standingsMap, driverMap } from "#src/stores.js";
     import {
         safeGetAt,
@@ -47,6 +49,9 @@
     function isHistory() {
         return source === "EventHistory";
     }
+    // History shows past versions, so today's blocks say nothing about them.
+    $: isOnBlocks =
+        !isHistory() && $raceOnBlocks?.standingKey === standing.classKey;
     function showTag(lane, at) {
         if (standing.hasResults()) {
             return "";
@@ -84,7 +89,9 @@
 </style>
 
 {#if shouldRender(standing, at)}
-    <Card class="mt-3 border border-info cjw-border-5">
+    <Card
+        class={`mt-3 border border-info cjw-border-5${isOnBlocks ? " onBlocks" : ""}`}
+    >
         <CardHeader
             class="bg-info text-white"
             style="padding: 2px; border: 0; border-radius: 0"

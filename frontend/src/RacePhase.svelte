@@ -1,4 +1,5 @@
 <script>
+    import "#src/Charts.css";
     import log from "loglevel";
     import {
         Card,
@@ -14,6 +15,7 @@
     import ByLine from "#src/ByLine.svelte";
     import ComponentToolbar from "#src/ComponentToolBar.svelte";
     import EllipsisButton from "#src/EllipsisButton.svelte";
+    import { raceOnBlocks, unappliedPhaseKeys } from "#src/racePhaseStatus.js";
     import { onMount } from "svelte";
     import { push, replace } from "svelte-spa-router";
     import {
@@ -96,6 +98,13 @@
             return "Gray";
         }
     };
+
+    // The finished A phase that counts toward the race whose B phase is up.
+    // History shows past versions, so today's blocks say nothing about them.
+    $: isAppliedToBlocks =
+        !isHistory() && $raceOnBlocks?.appliedPhaseKey === phaseKey;
+    // Finished, but deleted from its race or superseded by a rerun.
+    $: isUnapplied = !isHistory() && $unappliedPhaseKeys.has(phaseKey);
 
     const getWinTime = (lane) => {
         var phaseWinTime = racePhase.getPhaseDeltaMS();
@@ -197,7 +206,8 @@
     {#if refreshTime && shouldRender(rp, boundVars)}
         {#if !compressedLayout}
             <Card
-                class="mt-3 border border-info cjw-border-5"
+                class={`mt-3 border border-info cjw-border-5${isAppliedToBlocks ? " onBlocks" : ""}${isUnapplied ? " unapplied" : ""}`}
+                title={isUnapplied ? "Not applied to its race" : undefined}
                 style="background: {bgColor}"
             >
                 <CardHeader

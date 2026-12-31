@@ -8,6 +8,7 @@
     import { parseHeatPos, augmentChartState } from "#src/utils.js";
     import { doRefreshBlocks, driverMap } from "#src/stores.js";
     import { pannable } from "#src/pannable.js";
+    import { raceOnBlocks } from "#src/racePhaseStatus.js";
     const EntityFactory = require("../../backend/modules/lambdaDerby/src/shared/EntityFactory.js");
 
     export let left;
@@ -46,6 +47,7 @@
         [heatPos, heatLetter] = parseHeatPos(pos);
         refreshDataFromDb();
     });
+    $: isOnBlocks = $raceOnBlocks?.standingKey === `${chartId}:${heatPos}`;
     var bpFromDexie = {};
     var rsFromDexie = {};
     var posHtml = "";
@@ -99,6 +101,7 @@
 {:else}
     <div
         class="overlay {bracketClass}"
+        class:onBlocks={isOnBlocks}
         id={pos}
         on:click={() => gotoChartPos()}
         style="position: absolute;width: {scaledWidth}px;height: {scaledHeight}px;z-index:

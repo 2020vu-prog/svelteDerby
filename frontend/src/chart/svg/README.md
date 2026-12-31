@@ -90,6 +90,9 @@ Required` heat to the same column as the championship heat that creates it,
   the card-list round tabs. Summarize both slots of every heat in the column
   using this precedence: `pendingSeed`, `ready`, `phaseOneComplete`, `complete`.
   Hidden-column status must continue to refresh.
+- Draw an amber border around the heat on the blocks (`raceOnBlocks` in
+  `racePhaseStatus.js`), outside the frame that shows its status. Printouts
+  omit it.
 - Initially hide columns with no participant car numbers and columns whose
   required heats are all complete. If that hides the entire chart, retain the
   championship column for a completed event or the seed-bearing columns for an
