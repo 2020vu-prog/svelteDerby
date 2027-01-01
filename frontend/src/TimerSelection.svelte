@@ -20,7 +20,8 @@
     export let isProtobuf;
 
     var activeTimerList = [];
-    var loading = true;
+    var loading = true; // until the first load finishes
+    var refreshing = false;
     const testNone = true;
 
     onMount(async () => {
@@ -29,6 +30,7 @@
     });
     async function getActiveTimers() {
         log.debug("getActiveTimers:");
+        refreshing = true;
         //await sleep(3000)
 
         const req = {
@@ -83,12 +85,14 @@
                 log.debug("activeTimerList: ", activeTimerList);
                 //TODO: refreshDataFromDb();
             }
-            loading = false;
         } catch (err) {
             pushMessage({
                 text: "getActiveTimers error: " + err,
                 type: "error",
             });
+        } finally {
+            loading = false;
+            refreshing = false;
         }
     }
     async function clickActivateHost(timer) {
@@ -201,7 +205,11 @@
     </SpinnerButton>
     <br />
 {:else}
-    {#each activeTimerList as activeTimer}
+    <SpinnerButton onClick={getActiveTimers} spinning={refreshing}>
+        Refresh Timers
+    </SpinnerButton>
+    <!-- keyed, so the checked radio follows its timer when a refresh reorders the list -->
+    {#each activeTimerList as activeTimer (activeTimer.SK)}
         {#if shouldDisplay(currentViewMode, activeTimer)}
             <Card class="mt-3 border border-info">
                 <CardBody style="background-color:{getBgColor(activeTimer)}">
@@ -232,7 +240,7 @@
 
     {#if activeTimerList.length == 0}
         <br />
-        No Timers Found
+        Timers could not be loaded. Use Refresh Timers to try again.
         <br />
     {/if}
 {/if}
