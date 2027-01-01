@@ -30,6 +30,7 @@
         querystring,
     } from "#src/routes/routerStores.js";
     import { dbReset } from "#src/eventDb.js";
+    import { markEventSelected } from "#src/selectionExpiry.js";
 
     import { refreshOrgRoles } from "#src/utils.js";
 
@@ -156,6 +157,7 @@
     };
     const doSelect = async (config) => {
         log.debug("selected:", config);
+        markEventSelected();
         if (
             $raceConfig.orgIz === config.orgIz &&
             $raceConfig.orgId === config.orgId
