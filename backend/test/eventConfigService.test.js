@@ -193,6 +193,25 @@ describe("updateOrg", () => {
         });
     });
 
+    test("cleans the required checks", async () => {
+        const { service, ddbUtils } = build();
+
+        await service.updateOrg({
+            orgIz: ORG_IZ,
+            blockChecks: [
+                " Wheel pins checked ",
+                "",
+                "Helmets on",
+                "Helmets on",
+            ],
+        });
+
+        expect(ddbUtils.addBulk.mock.calls[0][0].bulk[0].blockChecks).toEqual([
+            "Wheel pins checked",
+            "Helmets on",
+        ]);
+    });
+
     test("rejects a missing organization and an empty name", async () => {
         const missing = build(noOrg);
         await expect(
@@ -290,6 +309,26 @@ describe("updateEventConfig", () => {
         });
         expect(result.userDisplayNameResult).toEqual({ status: "ok" });
     });
+
+    test.each([
+        ["keeps the checks when the client sends none", undefined, ["Old"]],
+        ["replaces the checks", ["New"], ["New"]],
+        ["clears the checks", [], []],
+    ])("%s", async (name, blockChecks, expected) => {
+        const { service, ddbUtils } = build({
+            getEventConfigByIds: jest.fn(async () => ({
+                orgIz: ORG_IZ,
+                orgId: ORG_ID,
+                blockChecks: ["Old"],
+            })),
+        });
+
+        await service.updateEventConfig({ ...update, blockChecks });
+
+        expect(ddbUtils.addSingle.mock.calls[0][0].blockChecks).toEqual(
+            expected
+        );
+    });
 });
 
 describe("addEventConfig", () => {
@@ -329,6 +368,7 @@ describe("addEventConfig", () => {
             PK: "EventConfig",
             SK: "Org1:Org1.abc",
             paUri: "orgpa",
+            blockChecks: [],
             TTL: nowSeconds + 600,
         });
     });
@@ -364,6 +404,24 @@ describe("addEventConfig", () => {
         );
         expect(supplied.ddbUtils.addSingle.mock.calls[0][0]).toMatchObject(
             options
+        );
+    });
+
+    test.each([
+        ["copies the org's checks", undefined, ["Org check"]],
+        ["keeps checks set on the event", ["Mine"], ["Mine"]],
+        ["keeps an event's emptied list", [], []],
+    ])("%s", async (name, blockChecks, expected) => {
+        const { service, ddbUtils } = build({
+            ddbQueryPkSk: jest.fn(async () => ({
+                blockChecks: ["Org check"],
+            })),
+        });
+
+        await service.addEventConfig(event({ ...newEvent, blockChecks }));
+
+        expect(ddbUtils.addSingle.mock.calls[0][0].blockChecks).toEqual(
+            expected
         );
     });
 

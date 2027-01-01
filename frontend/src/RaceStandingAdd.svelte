@@ -19,6 +19,8 @@
         getRaceTypeEmoji,
     } from "#src/utils.js";
 
+    import { normalizeBlockChecks } from "../../backend/modules/lambdaDerby/src/shared/blockChecks.js";
+
     export let params = {};
     const mode = params.type;
     const modeRaceStanding = "RaceStanding";
@@ -31,6 +33,7 @@
     var blocksOccupied = true;
     let car1Input;
     let car2Input;
+    let checksFieldset;
     const PhaseTypes = {
         R: { type: "Race" },
         T: { type: "Trial Run" },
@@ -44,6 +47,12 @@
         //T2: { type: "Lane2 Trial Run", disabledLane: 1 },
         //F2: { type: "Lane2 Fun Run", disabledLane: 1 },
     };
+    let checked = {};
+    $: blockChecks =
+        mode === modeRacePhase
+            ? normalizeBlockChecks($raceConfig.blockChecks)
+            : [];
+    $: firstUnchecked = blockChecks.find((check) => checked[check] !== true);
     let car1Disable = false;
     let car2Disable = false;
     const typeVars = {
@@ -121,6 +130,8 @@
             return;
         }
 
+        if (firstUnchecked) return;
+
         log.debug("Adding:" + JSON.stringify(carNumberForm));
 
         const req = {
@@ -184,7 +195,13 @@
                 // to focus again after a correction.
                 submitFocused = false;
                 await tick();
-                submitFocused = true;
+                if (firstUnchecked) {
+                    checksFieldset
+                        ?.querySelector("input:not(:checked)")
+                        ?.focus();
+                } else {
+                    submitFocused = true;
+                }
             }
         } else {
             if (
@@ -290,8 +307,23 @@
         <AuditBlocks carNumberForm={carNumberForm} />
         <br />
     {/if}
+    {#if blockChecks.length}
+        <fieldset class="block-checks" bind:this={checksFieldset}>
+            <legend>Check before adding</legend>
+            {#each blockChecks as check (check)}
+                <label>
+                    <input
+                        type="checkbox"
+                        class="big"
+                        bind:checked={checked[check]}
+                    />
+                    {check}
+                </label>
+            {/each}
+        </fieldset>
+    {/if}
     <SpinnerButton
-        disabled={submitDisabled}
+        disabled={submitDisabled || Boolean(firstUnchecked)}
         onClick={handleSubmit}
         spinning={submitSpinning}
         focused={submitFocused}
@@ -301,3 +333,18 @@
         {getRaceTypeEmoji(carNumberForm.promptPhaseType)}
     </SpinnerButton>
 </form>
+
+<style>
+    .block-checks {
+        margin-bottom: 1rem;
+    }
+    .block-checks legend {
+        font-size: 1.1rem;
+    }
+    .block-checks label {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.25rem 0;
+    }
+</style>
