@@ -42,6 +42,38 @@ test("DdbUtils dispatches low-level DynamoDB queries with QueryCommand", async (
     });
 });
 
+test("DdbUtils reads the saved heats of one chart consistently", async () => {
+    const ddbClient = {
+        send: jest.fn().mockResolvedValue({
+            Items: [
+                {
+                    PK: { S: "Org1.abc:Bp" },
+                    SK: { S: "chartX:01" },
+                    pos: { M: { A: { M: { ptcp: { S: "101" } } } } },
+                },
+            ],
+        }),
+    };
+    const ddbUtils = new DdbUtils(
+        ddbClient,
+        { send: jest.fn() },
+        { send: jest.fn() }
+    );
+
+    const found = await ddbUtils.ddbQueryChartPositions("Org1.abc", "chartX");
+
+    expect(found).toHaveLength(1);
+    expect(found[0].getPtcpNumber("A")).toBe("101");
+    expect(ddbClient.send.mock.calls[0][0].input).toMatchObject({
+        ConsistentRead: true,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
+        ExpressionAttributeValues: {
+            ":pk": { S: "Org1.abc:Bp" },
+            ":sk": { S: "chartX:" },
+        },
+    });
+});
+
 test("TmpCache consumes the v3 S3 response body explicitly", async () => {
     const s3Client = {
         send: jest.fn().mockResolvedValue({

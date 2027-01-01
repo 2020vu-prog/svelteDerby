@@ -172,6 +172,22 @@ class DdbUtils {
         }
     }
 
+    /** Every saved heat of a chart, including ones saved just before this. */
+    async ddbQueryChartPositions(orgId, chartId) {
+        const data = await this.ddbClient.send(
+            new QueryCommand({
+                TableName: process.env.DynamoDbTable,
+                ConsistentRead: true,
+                KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
+                ExpressionAttributeValues: {
+                    ":pk": { S: `${orgId}:Bp` },
+                    ":sk": { S: `${chartId}:` },
+                },
+            })
+        );
+        return this.unmarshallResultsToArray(data, new EntityFactory({}));
+    }
+
     async ddbQueryPkAll(pk, tableName = process.env.DynamoDbTable) {
         const containsValues = {};
         containsValues[":pk"] = { S: pk };

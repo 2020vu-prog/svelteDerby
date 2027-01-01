@@ -55,6 +55,7 @@ const TIED = { ph1: [1000000, 3500000], ph2: [4500000, 2000000] };
 
 const bmd = { SK: "chartX", orgId: ORG, jsonPath: "NDR/x.combined.json" };
 const combined = {
+    seeds: ["03A", "03B", "04A", "04B"],
     progress: {
         "03": { WinnerDest: "05A", LoserDest: "07A" },
         "04": { WinnerDest: "05B", LoserDest: "07B" },
@@ -80,6 +81,7 @@ function build({ ddb = {}, cache = async () => undefined } = {}) {
         }),
         create_UUID: jest.fn(() => "abcdef123456"),
         ddbQueryPkSk: jest.fn(async () => null),
+        ddbQueryChartPositions: jest.fn(async () => []),
         ddbQueryRpByKey: jest.fn(async () => []),
         ddbQueryRsByKey: jest.fn(async () => []),
         getEventConfig: jest.fn(async () => null),
@@ -449,6 +451,128 @@ describe("chart metadata and positions", () => {
         expect(writtenPositions(ddbUtils)).toEqual([
             ["chartX:05", { A: "100", B: "109" }],
         ]);
+    });
+});
+
+describe("duplicate seeds in a chart", () => {
+    // A chart held in memory, so each save sees the ones before it.
+    function chart(initial = {}, options = {}) {
+        const saved = new Map(
+            Object.entries(initial).map(([sk, pos]) => [sk, pos])
+        );
+        const load = (sk) =>
+            saved.has(sk)
+                ? bracketPos(sk, structuredClone(saved.get(sk)))
+                : null;
+        const built = build({
+            cache: chartCache,
+            ddb: {
+                ddbQueryPkSk: jest.fn(async (pk, sk) =>
+                    pk.endsWith(":Bp") ? load(sk) : null
+                ),
+                ddbQueryChartPositions: jest.fn(async () =>
+                    [...saved.keys()].map(load)
+                ),
+                addSingle: jest.fn(async (json) => {
+                    if (json.PK.endsWith(":Bp")) {
+                        saved.set(json.SK, structuredClone(json.pos));
+                    }
+                    return { status: "ok", entity: ef.build(json) };
+                }),
+                getEventConfig: jest.fn(async () => ({ lcl1: "true" })),
+            },
+            ...options,
+        });
+        const enter = (heatNumber, pos) =>
+            built.service.addOrUpdateChartPosition({
+                orgId: ORG,
+                chartId: "chartX",
+                heatNumber,
+                pos,
+            });
+        return { ...built, saved, enter };
+    }
+
+    test("refuses the same car in both seeds of a heat", async () => {
+        const { enter, saved } = chart();
+        await expect(
+            enter("03", { A: P("101"), B: P("101") })
+        ).resolves.toEqual({
+            status: "error",
+            error: "Car 101 is already seeded in heat 03 of this chart.",
+        });
+        expect(saved.size).toBe(0);
+    });
+
+    test.each([
+        ["racing", P("101")],
+        ["forfeiting", { status: "forfeit", ptcp: "101" }],
+    ])("refuses a second seed for a car already %s", async (_, first) => {
+        const { enter, saved } = chart({ "chartX:03": { A: first } });
+        await expect(enter("04", { B: P("101") })).resolves.toEqual({
+            status: "error",
+            error: "Car 101 is already seeded in heat 03 of this chart.",
+        });
+        expect(saved.has("chartX:04")).toBe(false);
+    });
+
+    test("allows byes and empty slots to repeat", async () => {
+        const { enter } = chart({ "chartX:03": { A: { status: "bye" } } });
+        const empty = { status: "ptcp", ptcp: "" };
+        await expect(
+            enter("04", { A: empty, B: empty })
+        ).resolves.toMatchObject({ status: "ok" });
+        await expect(
+            enter("04", { A: { status: "bye" } })
+        ).resolves.toMatchObject({ status: "ok" });
+    });
+
+    test("allows swapping the two cars of a heat", async () => {
+        const { enter } = chart({
+            "chartX:03": { A: P("101"), B: P("102") },
+        });
+        await expect(
+            enter("03", { A: P("102"), B: P("101") })
+        ).resolves.toMatchObject({ status: "ok" });
+    });
+
+    test("allows a car to move on to a later heat", async () => {
+        const { enter } = chart({ "chartX:03": { A: P("101") } });
+        await expect(enter("05", { A: P("101") })).resolves.toMatchObject({
+            status: "ok",
+        });
+    });
+
+    test("allows seeding a car that has only reached a later heat", async () => {
+        const { enter } = chart({ "chartX:05": { A: P("101") } });
+        await expect(enter("03", { A: P("101") })).resolves.toMatchObject({
+            status: "ok",
+        });
+    });
+
+    test("keeps a chart that already has a duplicate usable", async () => {
+        const { enter } = chart({
+            "chartX:03": { A: P("101") },
+            "chartX:04": { A: P("101") },
+        });
+        // unchanged duplicate, new opponent
+        await expect(
+            enter("04", { A: P("101"), B: P("102") })
+        ).resolves.toMatchObject({ status: "ok" });
+        // and the duplicate can be corrected
+        await expect(
+            enter("04", { A: P("103"), B: P("102") })
+        ).resolves.toMatchObject({ status: "ok" });
+    });
+
+    test("still saves when the chart data is missing", async () => {
+        const { enter } = chart(
+            { "chartX:03": { A: P("101") } },
+            { cache: async () => undefined }
+        );
+        await expect(enter("04", { A: P("101") })).resolves.toMatchObject({
+            status: "ok",
+        });
     });
 });
 
