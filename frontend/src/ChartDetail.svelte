@@ -39,7 +39,8 @@
         log.debug("refreshDataFromDb chartjson:", chartjson);
         if (chartjson) {
             brackets2 = chartjson;
-            checkAndActivateScroll();
+            positionsReady = true;
+            jumpWhenReady();
         } else {
             if (!$chartClickLoggerId) {
                 //don't do anything when empty... enables panMove
@@ -206,7 +207,8 @@
     }
     const imgLoadComplete = () => {
         log.debug(`imgLoadComplete: `);
-        checkAndActivateScroll();
+        imageSettled = true;
+        jumpWhenReady();
     };
 
     const getUrlVars = () => {
@@ -227,27 +229,43 @@
         brackets2.imgPositions[posKey].top = moved.top;
         brackets2.imgPositions[posKey].left = moved.left;
     }
-    /** works on laptop, but not phone
-    const checkAndActivateScroll = () => {
-        var URLscrollToVar = getUrlVars()["scrollTo"];
-        log.debug("URLscrollToVar: ", URLscrollToVar);
-        if (URLscrollToVar) {
-            var x = brackets2.imgPositions[String(URLscrollToVar) + "A"].left;
-            var y = brackets2.imgPositions[String(URLscrollToVar) + "A"].top;
-            window.scrollTo(x, y);
-        }
-    };
-    */
-    async function checkAndActivateScroll() {
-        var URLscrollToVar = getUrlVars()["scrollTo"];
-
-        log.debug("URLscrollToVar showspot0: ", URLscrollToVar);
+    let positionsReady = false;
+    let imageSettled = false;
+    let jumped = false;
+    let highlightedSpots = [];
+    // The page is only tall and wide enough to center on a heat once the chart
+    // image is in, so wait for both. Jump once: a second jump would undo any
+    // scrolling the user has done since.
+    async function jumpWhenReady() {
+        if (jumped || !positionsReady || !imageSettled) return;
+        jumped = true;
+        const target = getUrlVars()["scrollTo"];
+        if (!target) return;
         await sleep(500); // shouldn't need this, but, sigh.
-        log.debug("URLscrollToVar showspot1: ", URLscrollToVar);
-        if (URLscrollToVar) {
-            // try w/o "A", if that fails try appending an "A"
-            showSpot(URLscrollToVar) || showSpot(URLscrollToVar + "A");
+        jumpToSpot(target);
+    }
+    // target is a heat ("01"), which covers its A and B spots, or the exact id
+    // of one spot ("01A").
+    function jumpToSpot(target) {
+        const ids = document.getElementById(target)
+            ? [target]
+            : [`${target}A`, `${target}B`];
+        const spots = ids
+            .map((id) => document.getElementById(id))
+            .filter(Boolean);
+        if (!spots.length) return;
+
+        const [first, second] = spots;
+        if (second) {
+            const gap =
+                second.getBoundingClientRect().bottom -
+                first.getBoundingClientRect().bottom;
+            // Center on the pair, or on the first when both cannot fit.
+            first.style.scrollMarginBottom =
+                gap > 0 && gap < window.innerHeight * 0.7 ? `${gap}px` : "";
         }
+        first.scrollIntoView({ block: "center", inline: "center" });
+        highlightedSpots = ids;
     }
     function copyJson() {
         log.debug("CD: copyJson");
@@ -327,11 +345,15 @@
             onHotMove={(detail) =>
                 hotMoved(detail, Object.keys(brackets2.imgPositions)[pos])}
             isPannable={$chartClickLoggerShow}
+            highlighted={highlightedSpots.includes(
+                Object.keys(brackets2.imgPositions)[pos]
+            )}
         />
     {/each}
     {#if bracketImgSrc}
         <img
             on:load={imgLoadComplete}
+            on:error={imgLoadComplete}
             style={imgStyle}
             id="bracketImage"
             src={bracketImgSrc}
