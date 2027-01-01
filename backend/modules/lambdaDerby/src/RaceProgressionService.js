@@ -591,6 +591,53 @@ class RaceProgressionService {
         }
         return [];
     }
+    /**
+     * An error result if a car being entered already has another seed in the
+     * chart, else null. Only seed slots count: results fill the others, where
+     * cars do repeat.
+     */
+    async findDuplicateSeed({ orgId, SK, pos }, savedPos) {
+        const [chartId, heat] = SK.split(":");
+        const [, combined] = await this.getCachedBmd(orgId, chartId);
+        const seeds = combined?.seeds || [];
+        const car = (positions, ab) => String(positions?.[ab]?.ptcp || "");
+
+        // Only changed cars, so a chart that already has a duplicate can still
+        // be run and corrected.
+        const entered = ["A", "B"].filter(
+            (ab) =>
+                seeds.includes(heat + ab) &&
+                car(pos, ab) &&
+                car(pos, ab) !== car(savedPos, ab)
+        );
+        if (entered.length === 0) return null;
+
+        const posByHeat = {};
+        for (const saved of await this.ddbUtils.ddbQueryChartPositions(
+            orgId,
+            chartId
+        )) {
+            posByHeat[saved.SK.split(":")[1]] = saved.pos;
+        }
+        posByHeat[heat] = { ...savedPos, ...pos };
+
+        for (const ab of entered) {
+            const duplicate = seeds.find(
+                (seed) =>
+                    seed !== heat + ab &&
+                    car(posByHeat[seed.slice(0, -1)], seed.slice(-1)) ===
+                        car(pos, ab)
+            );
+            if (duplicate) {
+                return {
+                    status: "error",
+                    error: `Car ${car(pos, ab)} is already seeded in heat ${duplicate.slice(0, -1)} of this chart.`,
+                };
+            }
+        }
+        return null;
+    }
+
     async addOrUpdateChartPosition(json) {
         log.debug("BEGIN: addOrUpdateChartPosition: " + JSON.stringify(json));
 
@@ -604,6 +651,10 @@ class RaceProgressionService {
             json.SK
         );
         log.debug("posFound", posFound);
+
+        const duplicateSeed = await this.findDuplicateSeed(json, posFound?.pos);
+        if (duplicateSeed) return duplicateSeed;
+
         if (!posFound) {
             log.debug("addOrUpdateChartPosition add needed:", posFound);
             // Add
