@@ -49,7 +49,7 @@
     function getRacePhases(drb, lclFilter, nobKey) {
         const rc = Object.values(drb);
         rc.sort((a, b) => {
-            return b.at - a.at;
+            return b.raceAt - a.raceAt;
         });
         return rc
             .filter((rp) => filterMatchesX(rp, lclFilter, nobKey))
@@ -76,10 +76,10 @@
     </h4>
 </div>
 
-{#each phaseList as item, i (item.at)}
+{#each phaseList as item, i (`${item.SK}:${item.at}`)}
     {#key getKey(item.at, i, $nextOnBlockKey)}
         <Annotate
-            text={dateChangeLabel(item.at, phaseList[i - 1]?.at)}
+            text={dateChangeLabel(item.raceAt, phaseList[i - 1]?.raceAt)}
             style="margin-top: 1rem"
         />
         <RacePhase

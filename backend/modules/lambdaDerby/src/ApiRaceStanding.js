@@ -1,4 +1,5 @@
 const log = require("loglevel");
+const { createNote, getReasonToNote } = require("./RaceNoteService.js");
 const { getSourceName } = require("./utils");
 const {
     PublishCommand: SnsPublishCommand,
@@ -13,12 +14,14 @@ class ApiRaceStanding {
         ddbUtils,
         announceResults,
         logUtils,
-        snsClient = new SNSClient()
+        snsClient = new SNSClient(),
+        raceNoteService = null
     ) {
         this.ddbUtils = ddbUtils;
         this.announceResults = announceResults;
         this.logUtils = logUtils;
         this.sns = snsClient;
+        this.raceNoteService = raceNoteService;
     }
     async deleteRaceStanding(json) {
         log.debug(
@@ -30,6 +33,7 @@ class ApiRaceStanding {
         );
         log.debug("rsFound", rsFound);
         var msg = "";
+        const removed = {}; // results by phase letter
 
         if (!rsFound) {
             return {
@@ -39,9 +43,11 @@ class ApiRaceStanding {
         }
         if (false) {
         } else if (rsFound.ph2 && rsFound.ph1 && json.tgtName === "B-Phase") {
+            removed.B = rsFound.ph2;
             delete rsFound.ph2;
             msg = "Deleted [B] phase.";
         } else if (!rsFound.ph2 && rsFound.ph1 && json.tgtName === "A-Phase") {
+            removed.A = rsFound.ph1;
             delete rsFound.ph1;
             msg = "Deleted [A] phase.";
         } else if (!rsFound.ph2 && !rsFound.ph1 && json.tgtName === "Pending") {
@@ -54,10 +60,25 @@ class ApiRaceStanding {
             };
         }
 
+        // A deleted pending race has no result to explain, and is not shown.
+        const reason = rsFound.del ? "" : getReasonToNote(json);
+        if (reason) {
+            rsFound.addNote(
+                createNote("delete", `Deleted ${json.tgtName}: ${reason}`)
+            );
+        }
         const rc = await this.ddbUtils.addSingle(rsFound);
         if (rc.status === "ok") {
             rc.text = msg;
             await this.logDeleteRaceStanding(json, rc);
+            await this.raceNoteService?.noteRemovedPhases(
+                rsFound,
+                removed,
+                "delete",
+                reason
+                    ? `Removed from its race: ${reason}`
+                    : "Removed from its race."
+            );
         }
         return rc;
     }

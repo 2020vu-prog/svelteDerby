@@ -80,7 +80,7 @@
             {#if nextRace}
                 <div class="race-meta">
                     <span class="phase-icon">{getPhaseIcon(nextRace)}</span>
-                    <span>{hhmmssFmt(nextRace.at)}</span>
+                    <span>{hhmmssFmt(nextRace.raceAt)}</span>
                 </div>
             {/if}
         </header>
@@ -116,7 +116,7 @@
                 {/if}
             </div>
             {#if completedRace}
-                <span>{hhmmssFmt(completedRace.at)}</span>
+                <span>{hhmmssFmt(completedRace.raceAt)}</span>
             {/if}
         </header>
 

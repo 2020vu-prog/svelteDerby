@@ -48,6 +48,7 @@ const ApiRaceStanding = require("./ApiRaceStanding");
 const LogUtils = require("./LogUtils");
 const DriverDelegationService = require("./DriverDelegationService");
 const ParticipantService = require("./ParticipantService");
+const RaceNoteService = require("./RaceNoteService");
 const DistPageService = require("./DistPageService");
 const IotService = require("./IotService");
 const S3MediaService = require("./S3MediaService");
@@ -74,6 +75,7 @@ const discordUtils = new DiscordUtils(ddbUtils);
 const logUtils = new LogUtils(ddbUtils);
 const driverDelegationService = new DriverDelegationService(ddbUtils);
 const participantService = new ParticipantService(ddbUtils);
+const raceNoteService = new RaceNoteService(ddbUtils);
 const distPageService = new DistPageService(ddbUtils);
 const iotService = new IotService(iotClient, ddbUtils);
 const s3MediaService = new S3MediaService(s3Client);
@@ -85,6 +87,7 @@ const raceProgressionService = new RaceProgressionService({
     logUtils,
     iotService,
     requestContext,
+    raceNoteService,
 });
 const timerConfigService = new TimerConfigService(ddbUtils);
 const orgUserService = new OrgUserService({ ddbUtils, requestContext });
@@ -113,7 +116,8 @@ function newApiRaceStanding() {
         ddbUtils,
         newAnnounceResults(),
         logUtils,
-        snsClient
+        snsClient,
+        raceNoteService
     );
 }
 
@@ -647,6 +651,9 @@ function createApiRouter() {
         )
         .use((router) =>
             participantService.registerRoutes(router, { buildResponse })
+        )
+        .use((router) =>
+            raceNoteService.registerRoutes(router, { buildResponse })
         )
         .use((router) =>
             distPageService.registerRoutes(router, { buildResponse })

@@ -36,7 +36,7 @@ export function getLatestCompletedStanding(standingsMap) {
                 typeof standing.hasResults === "function" &&
                 standing.hasResults()
         )
-        .sort((a, b) => asNumber(b.at) - asNumber(a.at))[0];
+        .sort((a, b) => asNumber(b.raceAt) - asNumber(a.raceAt))[0];
 }
 
 /**

@@ -48,6 +48,11 @@ addPermission(RoutePermission.CAN_CAPTURE_VIDEO, [
     "/requestVideoUpload",
     "/requestServerEpochMS",
 ]);
+addPermission(RoutePermission.CAN_ADD_NOTE, [
+    "/addRaceNote",
+    "/updateRaceNote",
+    "/deleteRaceNote",
+]);
 addPermission(RoutePermission.POWER, [
     "/addBulk",
     "/ddbQuery",

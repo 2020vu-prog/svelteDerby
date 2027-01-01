@@ -215,6 +215,12 @@ const routeDefinitions = [
         permission: RoutePermission.ANONYMOUS,
     },
     {
+        id: "raceNotes",
+        path: "/raceNotes/:targetType/:targetKey",
+        component: "RaceNoteEdit",
+        permission: RoutePermission.CAN_ADD_NOTE,
+    },
+    {
         id: "orgUsers",
         path: "/orgUserList",
         component: "OrgUserList",

@@ -352,3 +352,74 @@ describe("DdbUtils open events", () => {
         expect(orgs.alpha.openEvents).toBeUndefined();
     });
 });
+
+describe("race notes", () => {
+    const key = { PK: "eventA:RP", SK: "55" };
+    const update = (ddbUtils) =>
+        ddbUtils.ddocClient.send.mock.calls[0][0].input;
+
+    test("adding one leaves the rest of the race alone and keeps its time", async () => {
+        const ddbUtils = buildDdbUtils();
+        ddbUtils.ddocClient.send.mockResolvedValue({
+            Attributes: { ...key, at: 2000, rAt: 1000, notes: [{ id: "n1" }] },
+        });
+
+        const race = await ddbUtils.appendRaceNote(key, { id: "n1" });
+
+        expect(update(ddbUtils)).toMatchObject({
+            Key: key,
+            UpdateExpression:
+                "SET rAt = if_not_exists(rAt, #at), #at = :now, notes = list_append(if_not_exists(notes, :none), :added)",
+            ConditionExpression:
+                "attribute_exists(PK) AND attribute_not_exists(del)",
+        });
+        expect(race).toMatchObject({ at: 2000, raceAt: 1000 });
+        race.preWrite(); // any other save is a change to the race itself
+        expect(race.raceAt).toBe(race.at);
+    });
+
+    test("changing or removing one requires it to still be there", async () => {
+        const ddbUtils = buildDdbUtils();
+        const gone = Object.assign(new Error(), {
+            name: "ConditionalCheckFailedException",
+        });
+        ddbUtils.ddocClient.send.mockRejectedValue(gone);
+
+        expect(
+            await ddbUtils.removeRaceNote(key, { index: 1, id: "n1" })
+        ).toBeNull();
+        expect(update(ddbUtils).ConditionExpression).toMatch(
+            /notes\[1\]\.id = :id$/
+        );
+        expect(update(ddbUtils).UpdateExpression).toMatch(
+            / REMOVE notes\[1\]$/
+        );
+        expect(
+            await ddbUtils.editRaceNote(key, { index: 0, id: "n1", text: "x" })
+        ).toBeNull();
+    });
+
+    test("other failures are not hidden", async () => {
+        const ddbUtils = buildDdbUtils();
+        ddbUtils.ddocClient.send.mockRejectedValue(new Error("throttled"));
+
+        await expect(
+            ddbUtils.appendRaceNote(key, { id: "n1" })
+        ).rejects.toThrow("throttled");
+    });
+
+    test("finds a race's phases across every page", async () => {
+        const ddbUtils = buildDdbUtils();
+        const page = (SK, LastEvaluatedKey) => ({
+            Items: [marshall({ PK: "eventA:RP", SK, rs: "1", phr: [1, 2] })],
+            LastEvaluatedKey,
+        });
+        ddbUtils.ddbClient.send
+            .mockResolvedValueOnce(page("10", { PK: { S: "x" } }))
+            .mockResolvedValueOnce(page("20"));
+
+        const found = await ddbUtils.ddbQueryFinishedRpByRs("eventA", "1");
+
+        expect(found.map(({ SK }) => SK)).toEqual(["10", "20"]);
+    });
+});

@@ -48,7 +48,7 @@
             const result = (rp.phr[1] - rp.phr[0]) / 1000;
             const winLane = result > 0 ? "Lane1" : "Lane2";
             rows.push([
-                new Date(rp.at).toLocaleString(),
+                new Date(rp.raceAt).toLocaleString(),
                 rp.by,
                 rp.cn[0],
                 rp.cn[1],

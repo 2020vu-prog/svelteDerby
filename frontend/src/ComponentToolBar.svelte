@@ -36,6 +36,9 @@
     export let bracketLink;
     export let cn;
     let deleteReason = "";
+    let noteReason = true;
+    $: isResultDelete = ["A-Phase", "B-Phase"].includes(modalDeleteTgtName);
+    $: allowsDeleteReason = isResultDelete || modalDeleteTgtName === "Pending";
 
     const canUseManualTimer = createPermissionStore(
         RoutePermission.MANUAL_FINISH_TIME
@@ -50,16 +53,18 @@
         RoutePermission.CAN_DELETE_STANDING
     );
 
+    const canAddNote = createPermissionStore(RoutePermission.CAN_ADD_NOTE);
+
     const mediaLink = `/spMediaList/${dbName}/${dbKey}`;
     const elapsedLink = `/RpElapsed/${dbKey}`;
     let modalOpen = false;
     const modalToggle = () => (modalOpen = !modalOpen);
-    function allowsDeleteReason() {
-        return ["Pending", "A-Phase", "B-Phase"].includes(modalDeleteTgtName);
-    }
     function deleteConfimed() {
         modalToggle();
-        doDelete(dbName, dbKey, modalDeleteTgtName, deleteReason.trim());
+        doDelete(dbName, dbKey, modalDeleteTgtName, {
+            reason: deleteReason.trim(),
+            noteReason: isResultDelete && noteReason,
+        });
     }
     onMount(async () => {
         log.debug("timerLink: ", timerLink);
@@ -76,6 +81,7 @@
         log.debug("toolbar maybeDelete tgt", tgt);
         modalType = "deleteConfirmation";
         deleteReason = "";
+        noteReason = true;
         if (dbName === "RacePhase") {
             modalDeleteTgtName = "Blocks";
 
@@ -95,7 +101,7 @@
         }
     }
 
-    async function doDelete(dbName, dbKey, tgtName, reason) {
+    async function doDelete(dbName, dbKey, tgtName, { reason, noteReason }) {
         log.debug(`doDelete: ${dbName} ${dbKey}`);
 
         const req = {
@@ -104,6 +110,7 @@
             SK: dbKey,
             tgtName: tgtName,
             reason: reason,
+            noteReason: noteReason,
         };
 
         const endpoint =
@@ -198,6 +205,10 @@
         const PK = `${$raceConfig.orgId}:${pkSuffix}`;
         push(`/historyList/${PK}/${dbKey}`);
     }
+    function gotoNotes() {
+        const targetType = dbName === "RacePhase" ? "RP" : "RS";
+        push(`/raceNotes/${targetType}/${dbKey}`);
+    }
     function isDeleteAllowed() {
         if (dbName === "RacePhase") {
             return $canDeleteBlocks;
@@ -241,7 +252,7 @@
             <ModalHeader toggle={modalToggle}>Confirm delete?</ModalHeader>
             <ModalBody>
                 Proceed with [{modalDeleteTgtName}] delete?
-                {#if allowsDeleteReason()}
+                {#if allowsDeleteReason}
                     <br />
                     <label for="deleteReason">Reason for delete</label>
                     <input
@@ -251,6 +262,12 @@
                         bind:value={deleteReason}
                         placeholder="Reason for delete"
                     />
+                {/if}
+                {#if isResultDelete}
+                    <label>
+                        <input type="checkbox" bind:checked={noteReason} />
+                        Save this reason as a public note
+                    </label>
                 {/if}
             </ModalBody>
             <ModalFooter>
@@ -289,6 +306,16 @@
     >
         History
     </span>
+
+    {#if $canAddNote}
+        <span
+            class="navbarItem"
+            style="background-color: {$theme}"
+            on:click={gotoNotes}
+        >
+            Notes
+        </span>
+    {/if}
 
     {#if bracketLink}
         <span

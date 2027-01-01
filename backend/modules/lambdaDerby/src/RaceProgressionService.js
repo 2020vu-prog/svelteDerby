@@ -2,6 +2,7 @@
 
 const log = require("loglevel");
 const TmpCache = require("./tmpCache.js");
+const { createNote, describeDeadHeat } = require("./RaceNoteService.js");
 const { getSourceName } = require("./utils");
 const {
     getEventKey,
@@ -25,6 +26,7 @@ class RaceProgressionService {
      * @param logUtils the LogUtils instance
      * @param iotService the IotService (finish-time video upload requests)
      * @param requestContext the shared RequestContext
+     * @param raceNoteService the RaceNoteService (dead heats)
      * @param createTmpCache builds a TmpCache; injectable so tests need no
      *   real clients
      */
@@ -36,6 +38,7 @@ class RaceProgressionService {
         logUtils,
         iotService,
         requestContext,
+        raceNoteService,
         createTmpCache = (ddbClient, s3Client) =>
             new TmpCache(ddbClient, s3Client),
     }) {
@@ -46,10 +49,12 @@ class RaceProgressionService {
         this.logUtils = logUtils;
         this.iotService = iotService;
         this.requestContext = requestContext;
+        this.raceNoteService = raceNoteService;
         this.createTmpCache = createTmpCache;
     }
 
-    async addPending2(event) {
+    /** @param {RaceNote[]} [notes] kept from a deleted race for the same heat */
+    async addPending2(event, notes) {
         const eventKey = getEventKey(event);
         const cfg = await this.ddbUtils.getEventConfig(eventKey);
         if (!cfg) {
@@ -62,6 +67,7 @@ class RaceProgressionService {
         const json = JSON.parse(event.body);
         log.debug("BEGIN: addPending2: " + JSON.stringify(json));
         json.PK = ":RS"; // force RaceStanding
+        json.notes = notes; // never from the request
 
         const alreadyExistsMessage =
             await this.ddbUtils.ddbQueryRsAlreadyPending(json, cfg.pendingRule);
@@ -137,7 +143,7 @@ class RaceProgressionService {
 
             if (tgtRs.isComplete()) {
                 if (tgtRs.isOverallTie()) {
-                    finishPromises.push(this.cloneRs(tgtRs));
+                    finishPromises.push(this.rerunDeadHeat(tgtRs));
                 } else {
                     finishPromises.push(this.advanceChartPos(tgtRs));
                 }
@@ -184,8 +190,11 @@ class RaceProgressionService {
             log.debug("advanceChartPos loaded bracketPos:", bracketPos);
         }
 
+        let deletedRaceNotes;
         if (srcRs) {
             if (srcRs.del) {
+                // The heat's new race is saved over this one.
+                deletedRaceNotes = srcRs.notes;
                 srcRs = null;
             }
         }
@@ -193,7 +202,8 @@ class RaceProgressionService {
         if (!srcRs && bracketPos.isReadyToAddPending) {
             const pendingRC = await this.addPendingFromChartPos(
                 srcRs,
-                bracketPos
+                bracketPos,
+                deletedRaceNotes
             );
             // new pending with participants won't need to advance.
             // fall thru to advance anyway to handle bye/forfeit.
@@ -322,7 +332,7 @@ class RaceProgressionService {
         return await this.ddbUtils.ddbQueryPkSk(`${rs.orgId}:Bp`, rs.Bp);
     }
 
-    async addPendingFromChartPos(rs, bracketPos) {
+    async addPendingFromChartPos(rs, bracketPos, notes) {
         if (rs) {
             log.debug("addPendingFromChartPos: standing down, rs exists.");
             return;
@@ -334,19 +344,22 @@ class RaceProgressionService {
         );
         if (bracketPos.isReadyToAddPending) {
             log.debug("isReadyToAddPending Bp:", bracketPos);
-            const pendingRC = await this.addPending2({
-                body: JSON.stringify({
-                    orgId: bracketPos.orgId,
-                    orgIz: bracketPos.orgId.replace(/\..*/, ""), // TODO: unhack orgIz
-                    Bp: bracketPos.SK,
-                    //TODO: what about tie->rerace key??
-                    SK: bracketPos.SK, // common SK for loadRaceStandingFromBracketPos
-                    cn: [
-                        bracketPos.getPtcpNumber("A"),
-                        bracketPos.getPtcpNumber("B"),
-                    ],
-                }),
-            });
+            const pendingRC = await this.addPending2(
+                {
+                    body: JSON.stringify({
+                        orgId: bracketPos.orgId,
+                        orgIz: bracketPos.orgId.replace(/\..*/, ""), // TODO: unhack orgIz
+                        Bp: bracketPos.SK,
+                        //TODO: what about tie->rerace key??
+                        SK: bracketPos.SK, // common SK for loadRaceStandingFromBracketPos
+                        cn: [
+                            bracketPos.getPtcpNumber("A"),
+                            bracketPos.getPtcpNumber("B"),
+                        ],
+                    }),
+                },
+                notes
+            );
             if (pendingRC && pendingRC.error) {
                 await this.logPendingFromChartPosError(bracketPos, pendingRC);
             }
@@ -423,13 +436,46 @@ class RaceProgressionService {
     isRaceStandingAdhoc(srcRs) {
         return !srcRs.SK.includes(":");
     }
-    async cloneRs(srcRs) {
+    /** Sets up the rerun of a tied race, and notes why. */
+    async rerunDeadHeat(tiedRs) {
+        const description = describeDeadHeat(tiedRs); // before results clear
+        if (this.isRaceStandingAdhoc(tiedRs)) {
+            // The tied race keeps its phases; the rerun is a new race.
+            await this.cloneRs(
+                tiedRs,
+                createNote("deadHeat", `${description} This race is the rerun.`)
+            );
+            await this.raceNoteService.addAutomaticNote(
+                tiedRs,
+                "deadHeat",
+                `${description} A new race was added for the rerun.`
+            );
+            return;
+        }
+        const removed = { A: tiedRs.ph1, B: tiedRs.ph2 };
+        await this.cloneRs(
+            tiedRs,
+            createNote(
+                "deadHeat",
+                `${description} Results cleared for a rerun.`
+            )
+        );
+        await this.raceNoteService.noteRemovedPhases(
+            tiedRs,
+            removed,
+            "deadHeat",
+            `${description} Removed from its race for a rerun.`
+        );
+    }
+    /** @param {RaceNote} [note] saved on the race that will be run */
+    async cloneRs(srcRs, note) {
         if (this.isRaceStandingAdhoc(srcRs)) {
             const clone = {
                 PK: ":RS", // force RaceStanding
                 cn: srcRs.cn,
                 orgId: srcRs.orgId,
                 by: srcRs.by,
+                notes: note && [note],
             };
             log.debug("cloneRs: ", JSON.stringify(clone));
             return await this.ddbUtils.addSingle(clone);
@@ -437,6 +483,7 @@ class RaceProgressionService {
             // don't generate a new key if this RS is tied to the charts!
             delete srcRs.ph1;
             delete srcRs.ph2;
+            if (note) srcRs.addNote(note);
             return await this.ddbUtils.addSingle(srcRs);
         }
     }
@@ -485,6 +532,7 @@ class RaceProgressionService {
     async addBlocks(json) {
         log.debug("addBlocks: " + JSON.stringify(json), typeof json.pt);
         json.PK = ":RP"; // force RacePhase
+        delete json.notes; // never from the request
 
         const pendingNeeded = this.isPendingNeeded(json);
         log.debug("addBlocks 2: " + JSON.stringify(json), pendingNeeded);

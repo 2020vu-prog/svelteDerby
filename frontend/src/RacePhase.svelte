@@ -14,6 +14,7 @@
     import ByLine from "#src/ByLine.svelte";
     import ComponentToolbar from "#src/ComponentToolBar.svelte";
     import EllipsisButton from "#src/EllipsisButton.svelte";
+    import RaceNotes from "#src/RaceNotes.svelte";
     import { onMount } from "svelte";
     import { push, replace } from "svelte-spa-router";
     import {
@@ -64,7 +65,7 @@
             racePhase = $racePhaseMap[phaseKey];
         }
         rp = racePhase;
-        hhmmss = hhmmssFmt(at);
+        hhmmss = hhmmssFmt(isHistory() ? at : racePhase.raceAt);
         [chartPosition, pendingNeeded] = await fmtChartPosition(racePhase);
         bgColor = getBgColor(pendingNeeded);
         if (bgColor === "Gray") {
@@ -290,6 +291,7 @@
                     {#if isHistory()}
                         <span style="color: white"><ByLine entity={rp} /></span>
                     {/if}
+                    <RaceNotes race={rp} showAuthors={isHistory()} />
                 </CardBody>
                 {#if showToolbar}
                     <CardFooter

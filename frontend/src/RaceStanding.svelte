@@ -12,6 +12,7 @@
     import ByLine from "#src/ByLine.svelte";
     import CarAndDriver from "#src/CarAndDriver.svelte";
     import EllipsisButton from "#src/EllipsisButton.svelte";
+    import RaceNotes from "#src/RaceNotes.svelte";
     import ComponentToolbar from "#src/ComponentToolBar.svelte";
     import { standingsMap, driverMap } from "#src/stores.js";
     import {
@@ -33,7 +34,7 @@
 
     const updateBoundVars = async (paramStanding) => {
         at = standing.at;
-        hhmmss = hhmmssFmt(standing.at);
+        hhmmss = hhmmssFmt(isHistory() ? standing.at : standing.raceAt);
         [chartPosition] = await fmtChartPosition(standing);
     };
     $: {
@@ -167,7 +168,10 @@
                     </span>
                 </li>
             </ul>
-            {#if isHistory()}<ByLine entity={standing} />{/if}
+            {#if isHistory()}
+                <ByLine entity={standing} />
+            {/if}
+            <RaceNotes race={standing} showAuthors={isHistory()} />
         </CardBody>
         {#if showToolbar}
             <CardFooter
