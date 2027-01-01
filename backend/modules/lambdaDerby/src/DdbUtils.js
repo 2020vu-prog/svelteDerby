@@ -627,6 +627,28 @@ class DdbUtils {
             throw err;
         }
     }
+    /** Finished phases that were run for a race, including ones since removed. */
+    async ddbQueryFinishedRpByRs(orgId, rsKey) {
+        const params = {
+            TableName: process.env.DynamoDbTable,
+            ConsistentRead: true, // the last phase may have finished just now
+            KeyConditionExpression: "PK = :pk",
+            FilterExpression: `${skipDeleteFilter} AND attribute_exists(phr) AND rs = :rs`,
+            ExpressionAttributeValues: {
+                ":pk": { S: `${orgId}:RP` },
+                ":rs": { S: rsKey },
+            },
+        };
+        const found = [];
+        do {
+            const data = await this.ddbClient.send(new QueryCommand(params));
+            found.push(
+                ...this.unmarshallResultsToArray(data, new EntityFactory({}))
+            );
+            params.ExclusiveStartKey = data.LastEvaluatedKey;
+        } while (params.ExclusiveStartKey);
+        return found;
+    }
     /*
      ** Any given car should have at most one entry "on the blocks"
      */
@@ -988,6 +1010,82 @@ class DdbUtils {
                 return false;
             }
             log.debug("ddbMarkSingleUseConsumed failed: ", err, err.stack);
+            throw err;
+        }
+    }
+
+    /** Adds a note to a race or phase. See saveRaceNotes for the result. */
+    async appendRaceNote({ PK, SK }, note) {
+        return this.saveRaceNotes(
+            { PK, SK },
+            {
+                set: "notes = list_append(if_not_exists(notes, :none), :added)",
+                values: { ":none": [], ":added": [note] },
+            }
+        );
+    }
+    /** Changes the text of `notes[index]`, if that is still note `id`. */
+    async editRaceNote({ PK, SK }, { index, id, text }) {
+        return this.saveRaceNotes(
+            { PK, SK },
+            {
+                set: `notes[${index}].#text = :text, notes[${index}].editedAt = :now`,
+                condition: `notes[${index}].id = :id`,
+                names: { "#text": "text" },
+                values: { ":text": text, ":id": id },
+            }
+        );
+    }
+    /** Removes `notes[index]`, if that is still note `id`. */
+    async removeRaceNote({ PK, SK }, { index, id }) {
+        return this.saveRaceNotes(
+            { PK, SK },
+            {
+                remove: `notes[${index}]`,
+                condition: `notes[${index}].id = :id`,
+                values: { ":id": id },
+            }
+        );
+    }
+    /**
+     * Updates only the notes of a stored race, so it cannot undo a finish time
+     * saved at the same moment. Moves `at` and keeps the race's own time in
+     * `rAt` (see NotedRaceEntity).
+     *
+     * @returns {Promise<EntityBase|null>} the saved race; null when it is gone
+     *   or `condition` no longer holds
+     */
+    async saveRaceNotes(
+        Key,
+        { set, remove, condition, names = {}, values = {} }
+    ) {
+        const sets = ["rAt = if_not_exists(rAt, #at)", "#at = :now"];
+        if (set) sets.push(set);
+        const conditions = [
+            "attribute_exists(PK)",
+            "attribute_not_exists(del)",
+        ];
+        if (condition) conditions.push(condition);
+        try {
+            const { Attributes } = await this.ddocClient.send(
+                new UpdateCommand({
+                    TableName: process.env.DynamoDbTable,
+                    Key,
+                    UpdateExpression:
+                        `SET ${sets.join(", ")}` +
+                        (remove ? ` REMOVE ${remove}` : ""),
+                    ConditionExpression: conditions.join(" AND "),
+                    ExpressionAttributeNames: { "#at": "at", ...names },
+                    ExpressionAttributeValues: {
+                        ":now": Date.now(),
+                        ...values,
+                    },
+                    ReturnValues: "ALL_NEW",
+                })
+            );
+            return new EntityFactory({}).build(Attributes);
+        } catch (err) {
+            if (err.name === "ConditionalCheckFailedException") return null;
             throw err;
         }
     }

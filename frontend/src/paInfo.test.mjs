@@ -19,10 +19,10 @@ const formatWinTime = (value) => (value === "Tied" ? value : `${value} ms`);
 
 test("selects the newest non-deleted standing with results", () => {
     const standings = {
-        old: { at: 100, hasResults: () => true },
-        pending: { at: 400, hasResults: () => false },
-        deleted: { at: 500, del: true, hasResults: () => true },
-        newest: { at: 300, hasResults: () => true },
+        old: { raceAt: 100, hasResults: () => true },
+        pending: { raceAt: 400, hasResults: () => false },
+        deleted: { raceAt: 500, del: true, hasResults: () => true },
+        newest: { raceAt: 300, hasResults: () => true },
     };
 
     assert.equal(getLatestCompletedStanding(standings), standings.newest);

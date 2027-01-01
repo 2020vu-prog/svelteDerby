@@ -62,6 +62,7 @@ RoutePermission.CAN_MANAGE_DISCORD = new RoutePermission("CanManageDiscord");
 RoutePermission.CAN_MANAGE_SPOTIFY = new RoutePermission("CanManageSpotify");
 RoutePermission.CAN_DELETE_STANDING = new RoutePermission("CanDeleteStanding");
 RoutePermission.CAN_CAPTURE_VIDEO = new RoutePermission("CanCaptureVideo");
+RoutePermission.CAN_ADD_NOTE = new RoutePermission("CanAddNote");
 
 Object.freeze(RoutePermission);
 

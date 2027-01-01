@@ -33,6 +33,7 @@ import OrgUserList from "#src/OrgUserList.svelte";
 import PaInfo from "#src/PaInfo.svelte";
 import PreferencesPage from "#src/PreferencesPage.svelte";
 import ProvisionWifi from "#src/ProvisionWifi.svelte";
+import RaceNoteEdit from "#src/RaceNoteEdit.svelte";
 import RacePhaseElapsed from "#src/RacePhaseElapsed.svelte";
 import RacePhaseList from "#src/RacePhaseList.svelte";
 import RaceStandingAdd from "#src/RaceStandingAdd.svelte";
@@ -89,6 +90,7 @@ export const routeComponents = {
     PaInfo,
     PreferencesPage,
     ProvisionWifi,
+    RaceNoteEdit,
     RacePhaseElapsed,
     RacePhaseList,
     RaceStandingAdd,

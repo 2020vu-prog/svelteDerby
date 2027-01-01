@@ -5,10 +5,12 @@
     import { onMount } from "svelte";
     import { db } from "#src/eventDb.js";
     import Annotate from "#src/Annotate.svelte";
+    import ByLine from "#src/ByLine.svelte";
     import RacePhase from "#src/RacePhase.svelte";
+    import RaceNotes from "#src/RaceNotes.svelte";
     import RaceStanding from "#src/RaceStanding.svelte";
     import HistoryBracketPos from "#src/HistoryBracketPos.svelte";
-    import { dateChangeLabel } from "#src/utils.js";
+    import { dateChangeLabel, hhmmssFmt } from "#src/utils.js";
     const EntityFactory = require("../../backend/modules/lambdaDerby/src/shared/EntityFactory.js");
 
     export let params = {};
@@ -50,6 +52,11 @@
             text={dateChangeLabel(entity.at, history[i - 1]?.at)}
             style="margin-top: 1rem"
         />
+        {#if entity.del && /:R[PS]$/.test(entity.PK)}
+            <p class="mb-0">Deleted at {hhmmssFmt(entity.at)}</p>
+            <ByLine entity={entity} />
+            <RaceNotes race={entity} showAuthors />
+        {/if}
         {#if entity.PK.endsWith(":RP")}
             <RacePhase
                 source="EventHistory"

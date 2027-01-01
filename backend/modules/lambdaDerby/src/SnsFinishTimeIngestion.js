@@ -218,21 +218,21 @@ class SnsFinishTimeIngestion {
             "getApplyableNextOnBlocks Message : snsPubDate:",
             snsPubDate,
             " rpDate:",
-            rp.at
+            rp.raceAt
         );
 
         // wall time may slip on pi.   if sns time (from AWS datacenter) is older than NOB time. don't apply time.
-        if (snsPublishedTimestamp < rp.at) {
+        if (snsPublishedTimestamp < rp.raceAt) {
             throw (
                 "getApplyableNextOnBlocks Message : skipping stale SNS finish time : ",
                 snsPubDate,
                 " rpDate:",
-                rp.at
+                rp.raceAt
             );
             return;
         }
         if (recordMs) {
-            if (recordMs < rp.at) {
+            if (recordMs < rp.raceAt) {
                 throw "getApplyableNextOnBlocks auditRecordMs: ignoring finishTime that is older than nextOnBlocks";
                 return;
             } else {

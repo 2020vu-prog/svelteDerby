@@ -96,6 +96,42 @@ class EntityBase {
         this.del = del;
     }
 }
+
+/**
+ * What race standings (RS) and race phases (RP) share: their notes.
+ *
+ * Every save moves `at`, because clients and the history tell versions of a
+ * record apart by it. Saving a note must not change when the race was run, so
+ * it keeps the previous `at` in `rAt` (see DdbUtils.saveRaceNotes), and any
+ * other save clears that again. Use `raceAt` for the time of the race.
+ *
+ * @typedef {Object} RaceNote
+ * @property {string} id
+ * @property {string} text
+ * @property {"user"|"deadHeat"|"delete"} kind who or what wrote it
+ * @property {number} createdAt
+ * @property {number} [editedAt]
+ * @property {string} [createdBy] author's email hash, for kind "user"
+ */
+class NotedRaceEntity extends EntityBase {
+    static notedMembers = ["notes", "rAt"];
+
+    constructor(props) {
+        super(props);
+        cHelper(this, props, NotedRaceEntity.notedMembers);
+    }
+    preWrite() {
+        super.preWrite();
+        delete this.rAt;
+    }
+    get raceAt() {
+        return this.rAt ?? this.at;
+    }
+    /** @param {RaceNote} note */
+    addNote(note) {
+        this.notes = [...(this.notes || []), note];
+    }
+}
 const EventConfigLit = "EventConfig";
 entityFactories[EventConfigLit] = class EventConfig extends EntityBase {
     static members = [
@@ -447,7 +483,7 @@ entityFactories[BrackePosLit] = class BracketPos extends EntityBase {
     }
 };
 
-entityFactories["RacePhase"] = class RacePhase extends EntityBase {
+entityFactories["RacePhase"] = class RacePhase extends NotedRaceEntity {
     static members = ["cn", "phr", "rs", "pl", "Bp", "pt"];
     static canBuild(json) {
         return json.PK && json.PK.endsWith(RacePhaseEid);
@@ -546,7 +582,7 @@ entityFactories["RacePhase"] = class RacePhase extends EntityBase {
         return this.SK;
     }
 };
-entityFactories["RaceStanding"] = class RaceStanding extends EntityBase {
+entityFactories["RaceStanding"] = class RaceStanding extends NotedRaceEntity {
     static members = ["cn", "ph1", "ph2", "Bp", "tg"];
     static eid = ":RS";
     static canBuild(json) {

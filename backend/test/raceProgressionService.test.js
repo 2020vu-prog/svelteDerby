@@ -94,6 +94,10 @@ function build({ ddb = {}, cache = async () => undefined } = {}) {
     const iotService = { requestIotVideoUploadByRP: jest.fn(async () => ({})) };
     const logUtils = { persistLogMessage: jest.fn(async () => ({})) };
     const requestContext = { pushError: jest.fn() };
+    const raceNoteService = {
+        addAutomaticNote: jest.fn(async () => {}),
+        noteRemovedPhases: jest.fn(async () => {}),
+    };
     const ddbClient = { id: "ddb" };
     const s3Client = { id: "s3" };
     const service = new RaceProgressionService({
@@ -104,6 +108,7 @@ function build({ ddb = {}, cache = async () => undefined } = {}) {
         logUtils,
         iotService,
         requestContext,
+        raceNoteService,
         createTmpCache,
     });
     return {
@@ -115,6 +120,7 @@ function build({ ddb = {}, cache = async () => undefined } = {}) {
         iotService,
         logUtils,
         requestContext,
+        raceNoteService,
         ddbClient,
         s3Client,
     };
@@ -678,6 +684,97 @@ describe("cloneRs", () => {
         expect(standing.ph1).toBeUndefined();
         expect(standing.ph2).toBeUndefined();
         expect(standing.SK).toBe("chartX:03");
+    });
+});
+
+describe("race notes", () => {
+    const DEAD_HEAT = "Dead heat (A: 100 by 2.500 s, B: 109 by 2.500 s).";
+    const saved = (ddbUtils) =>
+        ddbUtils.addSingle.mock.calls.map(([json]) => json);
+    const texts = (race) => race.notes?.map(({ text }) => text);
+
+    test("a dead heat in a chart notes it on the race and its removed phases", async () => {
+        const { service, ddbUtils, raceNoteService } = build();
+        const standing = raceStanding("chartX:03", {
+            Bp: "chartX:03",
+            notes: [{ id: "1", text: "earlier" }],
+            ...TIED,
+        });
+
+        await service.rerunDeadHeat(standing);
+
+        const [race] = saved(ddbUtils);
+        expect(race.ph1).toBeUndefined();
+        expect(texts(race)).toEqual([
+            "earlier",
+            `${DEAD_HEAT} Results cleared for a rerun.`,
+        ]);
+        expect(raceNoteService.noteRemovedPhases).toHaveBeenCalledWith(
+            standing,
+            { A: TIED.ph1, B: TIED.ph2 },
+            "deadHeat",
+            `${DEAD_HEAT} Removed from its race for a rerun.`
+        );
+    });
+
+    test("an ad hoc dead heat notes both the tied race and its rerun", async () => {
+        const { service, ddbUtils, raceNoteService } = build();
+        const tied = raceStanding("1000", TIED);
+
+        await service.rerunDeadHeat(tied);
+
+        expect(texts(saved(ddbUtils)[0])).toEqual([
+            `${DEAD_HEAT} This race is the rerun.`,
+        ]);
+        expect(raceNoteService.addAutomaticNote).toHaveBeenCalledWith(
+            tied,
+            "deadHeat",
+            `${DEAD_HEAT} A new race was added for the rerun.`
+        );
+        // its phases still belong to it
+        expect(raceNoteService.noteRemovedPhases).not.toHaveBeenCalled();
+    });
+
+    test("a heat's new race keeps the notes of its deleted one", async () => {
+        const notes = [{ id: "1", text: "tie" }];
+        const { service, ddbUtils } = build({
+            cache: chartCache,
+            ddb: {
+                getEventConfig: jest.fn(async () => ({ lcl1: "true" })),
+                ddbQueryPkSk: jest.fn(async () =>
+                    raceStanding("chartX:03", { del: true, notes })
+                ),
+            },
+        });
+
+        await service.advanceChartPos(
+            null,
+            bracketPos("chartX:03", { A: P("100"), B: P("109") })
+        );
+
+        const [race] = saved(ddbUtils);
+        expect(race).toMatchObject({ PK: ":RS", notes });
+        expect(race.del).toBeUndefined();
+    });
+
+    test("requests cannot bring their own notes", async () => {
+        const notes = [{ id: "1", text: "forged" }];
+        const { service, ddbUtils } = build({
+            ddb: { getEventConfig: jest.fn(async () => ({ lcl1: "true" })) },
+        });
+
+        await service.addPending2({
+            body: JSON.stringify({ orgId: ORG, cn: ["100", "109"], notes }),
+        });
+        await service.addBlocks({
+            orgId: ORG,
+            pt: "T",
+            cn: ["100", "109"],
+            notes,
+        });
+
+        expect(saved(ddbUtils)).toHaveLength(2);
+        saved(ddbUtils).forEach((race) => expect(race.notes).toBeUndefined());
     });
 });
 

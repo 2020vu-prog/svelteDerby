@@ -1,16 +1,19 @@
 const SnsFinishTimeIngestion = require("../modules/lambdaDerby/src/SnsFinishTimeIngestion.js");
+const EntityFactory = require("../modules/lambdaDerby/src/shared/EntityFactory.js");
 
 const ORG_ID = "Org1.abc";
 const ORG_IZ = "Org1";
 const timerConfig = { orgId: ORG_ID, orgIz: ORG_IZ, TTL: 55 };
 // Block published at 1000 ms; sns time strings compare as text with `at`.
-const nextOnBlocks = (extra = {}) => ({
-    SK: "55",
-    cn: ["100", "109"],
-    TTL: 777,
-    at: 1000,
-    ...extra,
-});
+const nextOnBlocks = (extra = {}) =>
+    new EntityFactory({}).build({
+        PK: `${ORG_ID}:RP`,
+        SK: "55",
+        cn: ["100", "109"],
+        TTL: 777,
+        at: 1000,
+        ...extra,
+    });
 
 let savedElapsedTable;
 beforeEach(() => {
@@ -142,6 +145,16 @@ describe("getApplyableNextOnBlocks", () => {
             service.getApplyableNextOnBlocks(0, "9999", ORG_ID, ORG_IZ)
         ).resolves.toMatchObject({ SK: "55" });
     });
+});
+
+test("a note saved after a phase was loaded does not make its finish stale", async () => {
+    const { service } = build({
+        blocks: [nextOnBlocks({ at: 9000, rAt: 1000 })],
+    });
+
+    await expect(
+        service.getApplyableNextOnBlocks(5000, "9999", ORG_ID, ORG_IZ)
+    ).resolves.toMatchObject({ SK: "55" });
 });
 
 describe("snsApplyTimerHandler", () => {

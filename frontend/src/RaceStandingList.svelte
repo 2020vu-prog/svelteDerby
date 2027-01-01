@@ -101,7 +101,7 @@
     }
 
     function sortByAt(a, b) {
-        return b.at - a.at;
+        return b.raceAt - a.raceAt;
     }
     function sortByHeat(a, b) {
         const aKey = getHeatSortKey(a);
@@ -113,7 +113,7 @@
             const [bmdKey, heat] = rs.bracketPos.split(":");
             return parseInt(heat, 10);
         } else {
-            return rs.at;
+            return rs.raceAt;
         }
     }
     function getPriorStanding(index) {
@@ -127,7 +127,7 @@
 <style>
 </style>
 
-{#each standingList as item, i (item.at)}
+{#each standingList as item, i (`${item.SK}:${item.at}`)}
     {#if item.type === "NOB"}
         <h4>Next On Blocks</h4>
 
@@ -149,7 +149,7 @@
     {:else}
         <!-- this will be rendered for each currently visible item -->
         <Annotate
-            text={dateChangeLabel(item.at, getPriorStanding(i)?.at)}
+            text={dateChangeLabel(item.raceAt, getPriorStanding(i)?.raceAt)}
             style="margin-top: 1rem"
         />
         <RaceStanding standing={item} refresh={doRefreshBlocks} />
