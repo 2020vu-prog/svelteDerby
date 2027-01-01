@@ -2,6 +2,8 @@
     import log from "loglevel";
 
     import ChartHotSpot from "#src/ChartHotSpot.svelte";
+    import ChartInfoOverlay from "#src/chart/ChartInfoOverlay.svelte";
+    import { CHART_INFO_FIELDS } from "#src/chart/chartInfo.js";
     import ChartHeaderViewToggle from "#src/chart/ChartHeaderViewToggle.svelte";
     import { onMount } from "svelte";
     import { db } from "#src/eventDb.js";
@@ -90,6 +92,16 @@
             left: x,
             top: y,
         };
+        if (CHART_INFO_FIELDS.includes($chartClickLoggerId)) {
+            brackets2.infoPositions = {
+                ...brackets2.infoPositions,
+                [$chartClickLoggerId]: {
+                    ...brackets2.infoPositions?.[$chartClickLoggerId],
+                    ...m,
+                },
+            };
+            return;
+        }
         loggedImgPositions[$chartClickLoggerId] = m;
         brackets2.imgPositions[$chartClickLoggerId] = m;
         brackets2.imgPositions = brackets2.imgPositions; // force re-render?
@@ -329,6 +341,14 @@
             isPannable={$chartClickLoggerShow}
         />
     {/each}
+    {#if brackets2.infoPositions}
+        <ChartInfoOverlay
+            bind:positions={brackets2.infoPositions}
+            chartId={params.chartId}
+            chartName={bmdFromDexie.bracketName}
+            isEditing={$chartClickLoggerShow}
+        />
+    {/if}
     {#if bracketImgSrc}
         <img
             on:load={imgLoadComplete}

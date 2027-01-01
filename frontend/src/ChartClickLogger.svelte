@@ -6,6 +6,7 @@
         RoutePermission,
     } from "#src/routes/frontendPermissions.js";
 
+    import { CHART_INFO_FIELDS } from "#src/chart/chartInfo.js";
     import {
         chartClickLoggerId,
         chartClickLoggerShow,
@@ -61,10 +62,16 @@
         <input
             id="cclInput"
             type="string"
-            maxLength="7"
-            size="7"
+            maxLength="9"
+            size="9"
+            list="cclInfoFields"
             bind:value={$chartClickLoggerId}
         />
+        <datalist id="cclInfoFields">
+            {#each CHART_INFO_FIELDS as field}
+                <option value={field}></option>
+            {/each}
+        </datalist>
         <p></p>
         <button on:click={copyJson}>Copy Json</button>
     </span>

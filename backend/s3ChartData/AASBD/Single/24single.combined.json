@@ -4,10 +4,6 @@
 		"width": 2200
 	},
 	"imgPositions": {
-		"01a": {
-			"left": 221,
-			"top": 157
-		},
 		"01A": {
 			"left": 116,
 			"top": 262
@@ -263,6 +259,41 @@
 		"Place8": {
 			"left": 1765,
 			"top": 1272
+		}
+	},
+	"infoPositions": {
+		"RaceCity": {
+			"left": 294,
+			"top": 27,
+			"width": 354
+		},
+		"Division": {
+			"left": 781,
+			"top": 27,
+			"width": 366
+		},
+		"Date": {
+			"left": 240,
+			"top": 82,
+			"width": 404
+		},
+		"StartTime": {
+			"left": 691,
+			"top": 82,
+			"width": 170,
+			"label": "Start:"
+		},
+		"EndTime": {
+			"left": 881,
+			"top": 82,
+			"width": 170,
+			"label": "End:"
+		},
+		"CarCount": {
+			"left": 1071,
+			"top": 82,
+			"width": 170,
+			"label": "Cars:"
 		}
 	},
 	"seeds": [
