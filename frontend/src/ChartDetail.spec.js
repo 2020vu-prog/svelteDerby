@@ -1,5 +1,5 @@
 import { render, fireEvent, waitFor, cleanup } from "@testing-library/svelte";
-import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { get, writable } from "svelte/store";
 
 vi.mock("#src/stores.js", () => ({
@@ -58,6 +58,7 @@ vi.mock("axios", () => ({ default: {} }));
 
 import ChartDetail from "#src/ChartDetail.svelte";
 import { chartClickLoggerId, chartClickLoggerShow } from "#src/stores.js";
+import { getChartJson } from "#src/utils.js";
 
 beforeEach(() => {
     chartClickLoggerId.set("");
@@ -139,4 +140,73 @@ it("ignores clicks unless the click logger is showing and a slot is selected", a
     chartClickLoggerId.set("");
     await fireEvent.click(image, { clientX: 100, clientY: 300 });
     expect(get(chartClickLoggerId)).toBe("");
+});
+
+describe("jumping to a heat", () => {
+    const scrolledTo = vi.fn();
+    const spotAt = (left, top) => ({ left, top });
+
+    beforeEach(() => {
+        scrolledTo.mockClear();
+        // jsdom does not implement scrollIntoView.
+        Element.prototype.scrollIntoView = function (options) {
+            scrolledTo(this.id, options);
+        };
+        getChartJson.mockResolvedValueOnce({
+            imgSize: { height: 1700, width: 2200 },
+            imgPositions: {
+                "01A": spotAt(10, 10),
+                "01B": spotAt(10, 60),
+                "02A": spotAt(10, 110),
+                Place1: spotAt(400, 60),
+            },
+            seeds: [],
+            progress: {},
+        });
+    });
+    afterEach(() => {
+        delete Element.prototype.scrollIntoView;
+        window.location.hash = "";
+    });
+
+    const glowing = (view) =>
+        [...view.container.querySelectorAll("[data-highlighted='true']")].map(
+            (element) => element.id
+        );
+
+    it.each([
+        ["01", "01A", ["01A", "01B"]],
+        ["02A", "02A", ["02A"]],
+        ["Place1", "Place1", ["Place1"]],
+    ])("centers and highlights %s", async (target, centered, expected) => {
+        window.location.hash = `#/ChartDetail/chart-1?scrollTo=${target}`;
+        const { view, image } = await renderChart();
+        await waitFor(() =>
+            expect(document.getElementById("01A")).not.toBeNull()
+        );
+        expect(scrolledTo).not.toHaveBeenCalled(); // the image is not in yet
+
+        await fireEvent.load(image);
+
+        await waitFor(() => expect(glowing(view)).toEqual(expected));
+        expect(scrolledTo).toHaveBeenCalledWith(centered, {
+            block: "center",
+            inline: "center",
+        });
+
+        // A later load must not pull the user back.
+        await fireEvent.load(image);
+        await new Promise((resolve) => setTimeout(resolve));
+        expect(scrolledTo).toHaveBeenCalledTimes(1);
+    });
+
+    it("does nothing when the chart is opened without a heat", async () => {
+        window.location.hash = "#/ChartDetail/chart-1";
+        const { view, image } = await renderChart();
+        await fireEvent.load(image);
+        await new Promise((resolve) => setTimeout(resolve));
+
+        expect(scrolledTo).not.toHaveBeenCalled();
+        expect(glowing(view)).toEqual([]);
+    });
 });
