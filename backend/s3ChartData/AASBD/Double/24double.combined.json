@@ -429,6 +429,41 @@
 			"top": 2078
 		}
 	},
+	"infoPositions": {
+		"RaceCity": {
+			"left": 339,
+			"top": 121,
+			"width": 650
+		},
+		"Division": {
+			"left": 1225,
+			"top": 121,
+			"width": 674
+		},
+		"Date": {
+			"left": 2028,
+			"top": 121,
+			"width": 741
+		},
+		"StartTime": {
+			"left": 339,
+			"top": 74,
+			"width": 170,
+			"label": "Start:"
+		},
+		"EndTime": {
+			"left": 1225,
+			"top": 74,
+			"width": 170,
+			"label": "End:"
+		},
+		"CarCount": {
+			"left": 2028,
+			"top": 74,
+			"width": 170,
+			"label": "Cars:"
+		}
+	},
 	"seeds": [
 		"09B",
 		"10B",

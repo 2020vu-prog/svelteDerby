@@ -46,6 +46,9 @@ vi.mock("#src/chart/ChartHeaderViewToggle.svelte", async () => ({
 vi.mock("#src/ChartHotSpot.svelte", async () => ({
     default: (await import("#src/testing/HotSpotStub.svelte")).default,
 }));
+vi.mock("#src/chart/ChartInfoOverlay.svelte", async () => ({
+    default: (await import("#src/testing/InfoOverlayStub.svelte")).default,
+}));
 vi.mock("#src/ChartClickLogger.svelte", async () => ({
     default: (await import("#src/testing/EmptyComponent.svelte")).default,
 }));
@@ -139,4 +142,20 @@ it("ignores clicks unless the click logger is showing and a slot is selected", a
     chartClickLoggerId.set("");
     await fireEvent.click(image, { clientX: 100, clientY: 300 });
     expect(get(chartClickLoggerId)).toBe("");
+});
+
+it("records a click for a header field apart from the heat slots", async () => {
+    chartClickLoggerShow.set(true);
+    chartClickLoggerId.set("RaceCity");
+    const { view, image } = await renderChart();
+    placeImage(image, 20, 50);
+
+    await fireEvent.click(image, { clientX: 220, clientY: 380 });
+
+    const overlay = await view.findByTestId("info-overlay");
+    expect(JSON.parse(overlay.textContent)).toEqual({
+        RaceCity: { left: 200, top: 200 },
+    });
+    expect(view.queryByTestId("hotspot")).toBeNull();
+    expect(get(chartClickLoggerId)).toBe("RaceCity");
 });

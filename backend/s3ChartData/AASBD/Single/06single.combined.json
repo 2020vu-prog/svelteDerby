@@ -85,6 +85,41 @@
 			"top": 856
 		}
 	},
+	"infoPositions": {
+		"RaceCity": {
+			"left": 296,
+			"top": 65,
+			"width": 505
+		},
+		"Division": {
+			"left": 986,
+			"top": 65,
+			"width": 523
+		},
+		"Date": {
+			"left": 220,
+			"top": 111,
+			"width": 576
+		},
+		"StartTime": {
+			"left": 926,
+			"top": 111,
+			"width": 170,
+			"label": "Start:"
+		},
+		"EndTime": {
+			"left": 1116,
+			"top": 111,
+			"width": 170,
+			"label": "End:"
+		},
+		"CarCount": {
+			"left": 1306,
+			"top": 111,
+			"width": 170,
+			"label": "Cars:"
+		}
+	},
 	"seeds": [
 		"03B",
 		"04B",

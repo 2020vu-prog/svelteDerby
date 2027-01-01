@@ -107,6 +107,23 @@ Overlay files use this structure:
 `imgPositions` keys identify heat slots or placement labels. Each value is the
 overlay coordinate for that name/label.
 
+`infoPositions` is optional and places the chart's header details: `RaceCity`,
+`Division`, `Date`, `StartTime`, `EndTime` and `CarCount`. The app fills them in
+from race data. It is separate from `imgPositions` because every entry there is
+treated as a heat slot or placement and can be clicked.
+
+```json
+"infoPositions": {
+  "Date": { "left": 1389, "top": 66, "width": 242 },
+  "StartTime": { "left": 207, "top": 19, "width": 170, "label": "Start:" }
+}
+```
+
+`left` and `top` use the same coordinates as `imgPositions`. To place a field,
+open the chart, turn on the "E" editor, drag it, and use Copy Json. Text longer
+than `width` is shrunk to fit. Set `label` only where the image has no printed
+one. Only the `AASBD` charts have this section.
+
 The `imgSize` value is the coordinate system used by the runtime overlay logic.
 It does not necessarily match the physical pixel dimensions reported by the PNG
 file.
