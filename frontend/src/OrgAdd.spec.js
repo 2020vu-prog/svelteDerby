@@ -46,6 +46,7 @@ it("requires a power user to add an organization", async () => {
         lcl1: "true",
         pendingRule: "1Race",
         defaultTTL: 14 * 86400,
+        blockChecks: [],
         powerUserEmail: "p@x.com",
         powerUserDisplayName: "Pat",
     });
@@ -60,10 +61,14 @@ it("loads and updates an existing organization", async () => {
             pendingRule: "1Pair",
             paUri: "pa",
             defaultTTL: 172800,
+            blockChecks: ["Wheel pins checked"],
         },
     });
     const view = render(OrgAdd, { params: { orgIz: "IL:A" } });
     await type(await view.findByDisplayValue("Old"), "Renamed");
+    const checks = view.getByLabelText(/Required checks/);
+    expect(checks).toHaveValue("Wheel pins checked");
+    await type(checks, "Wheel pins checked\n\n Helmets on ");
     await fireEvent.click(view.getByRole("button", { name: "Update" }));
     expect(post).toHaveBeenCalledWith("/api/updateOrg", {
         orgIz: "IL:A",
@@ -72,6 +77,7 @@ it("loads and updates an existing organization", async () => {
         lcl1: "false",
         pendingRule: "1Pair",
         defaultTTL: 172800,
+        blockChecks: ["Wheel pins checked", "Helmets on"],
     });
 });
 

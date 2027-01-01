@@ -3,6 +3,7 @@ const log = require("loglevel");
 const { PublishCommand: SnsPublishCommand } = require("@aws-sdk/client-sns");
 const { getSourceName } = require("./utils");
 const RoleName = require("./shared/RoleName.js");
+const { normalizeBlockChecks } = require("./shared/blockChecks.js");
 
 const ORG_CONFIG_PK = "OrgConfig";
 // Event ids are `${orgIz}.${suffix}`, so an orgIz can't contain a dot.
@@ -41,6 +42,9 @@ function parseOrgOptions(json) {
         ) {
             return { error: "Invalid defaultTTL" };
         }
+    }
+    if (json.blockChecks !== undefined) {
+        options.blockChecks = normalizeBlockChecks(json.blockChecks);
     }
     return { options };
 }
@@ -189,6 +193,10 @@ class EventConfigService {
         eventConfig.pendingRule = json.pendingRule;
         eventConfig.lcl1 = json.lcl1;
         eventConfig.name = json.name;
+        // Absent from clients loaded before this setting existed.
+        if (json.blockChecks !== undefined) {
+            eventConfig.blockChecks = normalizeBlockChecks(json.blockChecks);
+        }
 
         this.ddbUtils.flushEventCache(); //TODO: flush event cache in other instances of lambda...
         const eventConfigResult = await this.ddbUtils.addSingle(eventConfig);
@@ -231,6 +239,9 @@ class EventConfigService {
         if (json.pendingRule === undefined && orgConfig.pendingRule) {
             json.pendingRule = orgConfig.pendingRule;
         }
+        json.blockChecks = normalizeBlockChecks(
+            json.blockChecks ?? orgConfig.blockChecks
+        );
 
         log.debug(
             "addEventConfig: paUri: " +

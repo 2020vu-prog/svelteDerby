@@ -10,7 +10,9 @@
         orgMap,
         refreshOrgMap,
     } from "#src/stores.js";
+    import BlockChecksInput from "#src/BlockChecksInput.svelte";
     import { getOrgOptions } from "#src/orgOptions.js";
+    import { normalizeBlockChecks } from "../../backend/modules/lambdaDerby/src/shared/blockChecks.js";
     import { push, pop, replace } from "svelte-spa-router";
     import { onMount } from "svelte";
     const { v4: uuidv4 } = require("uuid");
@@ -42,6 +44,10 @@
     $: updateBlocked = params.mode === "Update" && !updateTargetValid;
 
     let loadingOrgOptions = params.mode === "Add";
+    let blockChecksText = "";
+    // The organization's checks as loaded for a new event. Unedited checks are
+    // left for the server to copy, so a failed load can't drop them.
+    let orgBlockChecksText = "";
     var submitDisabled = true;
     var submitSpinning = false;
 
@@ -84,6 +90,9 @@
             name: orgForm.name,
             paUri: orgForm.paUri,
         };
+        if (isUpdateMode() || blockChecksText !== orgBlockChecksText) {
+            req.blockChecks = normalizeBlockChecks(blockChecksText.split("\n"));
+        }
 
         submitSpinning = true;
 
@@ -129,10 +138,10 @@
         if (params.mode !== "Add") return;
         // Skip the cached list: its options can be half an hour old.
         await refreshOrgMap(String(Date.now()));
-        const { lcl1, pending1Race, paUri } = getOrgOptions(
-            $orgMap[params.orgIz]
-        );
+        const options = getOrgOptions($orgMap[params.orgIz]);
+        const { lcl1, pending1Race, paUri } = options;
         orgForm = { ...orgForm, lcl1, pending1Race, paUri };
+        blockChecksText = orgBlockChecksText = options.blockChecksText;
         loadingOrgOptions = false;
     }
     async function refreshDataFromDb(trigger) {
@@ -160,6 +169,9 @@
         orgForm.pending1Race =
             eventFromDexie.pendingRule === "1Race" ? true : false;
         orgForm.paUri = eventFromDexie.paUri;
+        blockChecksText = normalizeBlockChecks(eventFromDexie.blockChecks).join(
+            "\n"
+        );
     };
     function syncAddButton() {
         if (isUpdateMode()) {
@@ -230,6 +242,10 @@
             disabled={loadingOrgOptions}
         />
     </label>
+    <BlockChecksInput
+        bind:text={blockChecksText}
+        disabled={loadingOrgOptions}
+    />
     <SpinnerButton
         disabled={submitDisabled}
         onClick={handleSubmit}

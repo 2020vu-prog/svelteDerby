@@ -105,6 +105,7 @@ entityFactories[EventConfigLit] = class EventConfig extends EntityBase {
         "name",
         "paUri", // e.g. zello:channelName
         "archived",
+        "blockChecks", // labels to tick before adding to the blocks
     ];
     static canBuild(json) {
         return json.PK && json.PK === EventConfigLit;
@@ -197,6 +198,7 @@ entityFactories[OrgConfigLit] = class OrgConfig extends EntityBase {
         "pendingRule", // "1Race", "1Pair"
         "defaultTTL",
         "paUri", // e.g. zello:channelName
+        "blockChecks", // copied to new events
     ];
     static canBuild(json) {
         return json.PK && json.PK === OrgConfigLit;

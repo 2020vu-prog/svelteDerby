@@ -10,7 +10,9 @@
         refreshOrgMap,
         setCacheKey,
     } from "#src/stores.js";
+    import BlockChecksInput from "#src/BlockChecksInput.svelte";
     import { getOrgOptions } from "#src/orgOptions.js";
+    import { normalizeBlockChecks } from "../../backend/modules/lambdaDerby/src/shared/blockChecks.js";
 
     /** `orgIz` is set when updating an existing organization. */
     export let params = {};
@@ -65,6 +67,7 @@
             lcl1: String(form.lcl1),
             pendingRule: form.pending1Race ? "1Race" : "1Pair",
             defaultTTL: Math.round(form.eventDays * 86400),
+            blockChecks: normalizeBlockChecks(form.blockChecksText.split("\n")),
         };
         if (!updateOrgIz) {
             req.powerUserEmail = form.powerUserEmail.trim();
@@ -167,6 +170,7 @@
                 bind:checked={form.pending1Race}
             />
         </label>
+        <BlockChecksInput bind:text={form.blockChecksText} />
         <label>
             Days Until Archived:
             <input

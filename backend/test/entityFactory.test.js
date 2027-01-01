@@ -300,6 +300,12 @@ describe("EntityFactory classKey contracts", () => {
     );
 });
 
+test.each(["OrgConfig", "EventConfig"])("%s keeps blockChecks", (PK) => {
+    const blockChecks = ["Helmets on"];
+    const entity = new EntityFactory({}).build({ PK, blockChecks });
+    expect(entity.blockChecks).toEqual(blockChecks);
+});
+
 test("OrgConfig keeps the organization's name", () => {
     const entity = new EntityFactory({}).build({
         PK: "OrgConfig",
