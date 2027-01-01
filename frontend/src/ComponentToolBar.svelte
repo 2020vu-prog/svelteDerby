@@ -9,12 +9,20 @@
         ModalHeader,
     } from "#src/ui/index.js";
 
+    import PhaseDeleteImpact from "#src/chart/PhaseDeleteImpact.svelte";
+    import {
+        canCleanUp,
+        findAdvancedHeats,
+        getCleanupRequests,
+    } from "#src/chart/phaseDeleteImpact.js";
+    import { getChartJson } from "#src/utils.js";
     import { theme, driverMap } from "#src/stores.js";
     import {
         axios,
         raceConfig,
         pushMessage,
         nextOnBlockKey,
+        racePhaseMap,
     } from "#src/stores.js";
 
     import { onMount } from "svelte";
@@ -36,6 +44,10 @@
     export let bracketLink;
     export let cn;
     let deleteReason = "";
+    // Heats this race's result moved cars to; null if that is unknown.
+    let advancedHeats = [];
+    let cleanUpChart = true;
+    $: isRisky = advancedHeats?.some((heat) => !canCleanUp(heat));
 
     const canUseManualTimer = createPermissionStore(
         RoutePermission.MANUAL_FINISH_TIME
@@ -70,12 +82,40 @@
         log.debug("myFunction");
     };
 
+    async function loadAdvancedHeats(standing) {
+        if (!standing.Bp?.includes(":")) return [];
+        const [chartId, heat] = standing.Bp.split(":");
+        const entityFactory = new EntityFactory({});
+        const load = async (table, heat) => {
+            const json = await db[table].get(`${chartId}:${heat}`);
+            return json && entityFactory.build(json);
+        };
+        try {
+            const bmd = await db.BracketMetaData.get(chartId);
+            const { progress } = await getChartJson(bmd);
+            return await findAdvancedHeats({
+                progress,
+                heat,
+                standing: entityFactory.build(standing),
+                getBracketPos: (heat) => load("BracketPos", heat),
+                getStanding: (heat) => load("RaceStanding", heat),
+                isOnBlocks: (heat) =>
+                    $racePhaseMap[$nextOnBlockKey]?.rs === `${chartId}:${heat}`,
+            });
+        } catch (err) {
+            log.debug("loadAdvancedHeats failed: ", err);
+            return null;
+        }
+    }
+
     async function maybeDelete() {
         log.debug("toolbar maybeDelete key", dbName, dbKey);
         const tgt = await db[dbName].get(dbKey);
         log.debug("toolbar maybeDelete tgt", tgt);
         modalType = "deleteConfirmation";
         deleteReason = "";
+        advancedHeats = [];
+        cleanUpChart = true;
         if (dbName === "RacePhase") {
             modalDeleteTgtName = "Blocks";
 
@@ -84,6 +124,7 @@
             }
         } else if (dbName === "RaceStanding" && tgt.ph2) {
             modalDeleteTgtName = "B-Phase";
+            advancedHeats = await loadAdvancedHeats(tgt);
         } else if (dbName === "RaceStanding" && tgt.ph1) {
             modalDeleteTgtName = "A-Phase";
         } else if (dbName === "RaceStanding") {
@@ -109,7 +150,32 @@
         const endpoint =
             dbName === "RacePhase" ? "/deleteRacePhase" : "/deleteRaceStanding";
 
+        const { orgId, orgIz } = req;
+        const cleanup =
+            tgtName === "B-Phase" && cleanUpChart && advancedHeats?.length
+                ? getCleanupRequests(
+                      dbKey.split(":")[0],
+                      advancedHeats,
+                      reason || `Deleted B-Phase of race [${dbKey}]`
+                  )
+                : [];
+
         try {
+            // The B phase goes last. If a cleanup step fails, it is still there
+            // and deleting it again offers the remaining steps.
+            for (const [cleanupEndpoint, body] of cleanup) {
+                const { data } = await $axios.post(
+                    $raceConfig.baseUrl + cleanupEndpoint,
+                    { orgId, orgIz, ...body }
+                );
+                if (data.error) {
+                    pushMessage({
+                        text: `B phase not deleted. Updating the chart failed: ${data.error}`,
+                        type: "error",
+                    });
+                    return;
+                }
+            }
             const response = await $axios.post(
                 $raceConfig.baseUrl + endpoint,
                 req
@@ -241,6 +307,10 @@
             <ModalHeader toggle={modalToggle}>Confirm delete?</ModalHeader>
             <ModalBody>
                 Proceed with [{modalDeleteTgtName}] delete?
+                <PhaseDeleteImpact
+                    heats={advancedHeats}
+                    bind:cleanUp={cleanUpChart}
+                />
                 {#if allowsDeleteReason()}
                     <br />
                     <label for="deleteReason">Reason for delete</label>
@@ -254,8 +324,11 @@
                 {/if}
             </ModalBody>
             <ModalFooter>
-                <Button color="primary" on:click={deleteConfimed}>
-                    Delete
+                <Button
+                    color={isRisky ? "danger" : "primary"}
+                    on:click={deleteConfimed}
+                >
+                    {isRisky ? "Delete anyway" : "Delete"}
                 </Button>
                 <Button color="secondary" on:click={modalToggle}>Cancel</Button>
             </ModalFooter>
