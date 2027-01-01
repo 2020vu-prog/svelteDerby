@@ -55,6 +55,7 @@ const TIED = { ph1: [1000000, 3500000], ph2: [4500000, 2000000] };
 
 const bmd = { SK: "chartX", orgId: ORG, jsonPath: "NDR/x.combined.json" };
 const combined = {
+    seeds: ["03A", "03B", "04A"],
     progress: {
         "03": { WinnerDest: "05A", LoserDest: "07A" },
         "04": { WinnerDest: "05B", LoserDest: "07B" },
@@ -832,5 +833,110 @@ describe("applyFinishTime", () => {
             cn: ["00008", "00009"],
             pt: "T",
         });
+    });
+});
+
+describe("heats marked as won't run", () => {
+    function chart({ saved = null, standing = null } = {}) {
+        const built = build({
+            cache: chartCache,
+            ddb: {
+                ddbQueryPkSk: jest.fn(async (pk, sk) => {
+                    if (sk !== "chartX:05") return null;
+                    return pk.endsWith(":Bp") ? saved : standing;
+                }),
+                getEventConfig: jest.fn(async () => ({ lcl1: "true" })),
+            },
+        });
+        const save = (json) =>
+            built.service.addOrUpdateChartPosition({
+                orgId: ORG,
+                chartId: "chartX",
+                heatNumber: "05",
+                pos: {},
+                ...json,
+            });
+        const written = (suffix) =>
+            built.ddbUtils.addSingle.mock.calls
+                .map(([json]) => json)
+                .filter((json) => json.PK.endsWith(suffix));
+        return { save, written };
+    }
+    const wontRun = (pos) =>
+        Object.assign(bracketPos("chartX:05", pos), { wontRun: true });
+
+    test("saves the mark on a heat with no cars yet", async () => {
+        const { save, written } = chart();
+        const result = await save({ wontRun: true });
+        expect(result).toMatchObject({
+            status: "ok",
+            entity: { wontRun: true },
+        });
+        expect(written(":RS")).toEqual([]);
+    });
+
+    test("adds no pending race when the last car arrives, and stays marked", async () => {
+        const { save, written } = chart({ saved: wontRun({ A: P("101") }) });
+        await save({ pos: { B: P("102") } });
+        expect(written(":Bp")).toHaveLength(1);
+        expect(written(":Bp")[0]).toMatchObject({
+            wontRun: true,
+            pos: { A: { ptcp: "101" }, B: { ptcp: "102" } },
+        });
+        expect(written(":RS")).toEqual([]);
+    });
+
+    test("advances nobody past a bye", async () => {
+        const { save, written } = chart({
+            saved: wontRun({ A: { status: "bye" } }),
+        });
+        await save({ pos: { B: P("102") } });
+        expect(written(":Bp").map(({ SK }) => SK)).toEqual(["chartX:05"]);
+    });
+
+    test("adds the pending race once the mark is removed", async () => {
+        const { save, written } = chart({
+            saved: wontRun({ A: P("101"), B: P("102") }),
+        });
+        await save({ wontRun: false });
+        expect(written(":Bp")[0].wontRun).toBe(false);
+        expect(written(":RS")).toMatchObject([
+            { SK: "chartX:05", cn: ["101", "102"] },
+        ]);
+    });
+
+    test("refuses to mark a heat that has a race", async () => {
+        const { save, written } = chart({
+            saved: bracketPos("chartX:05", { A: P("101"), B: P("102") }),
+            standing: raceStanding("chartX:05"),
+        });
+        await expect(save({ wontRun: true })).resolves.toEqual({
+            status: "error",
+            error: "Heat 05 already has a race. Delete the race before marking the heat as won't run.",
+        });
+        expect(written(":Bp")).toEqual([]);
+    });
+
+    test("allows marking a heat whose race was deleted", async () => {
+        const { save, written } = chart({
+            saved: bracketPos("chartX:05", { A: P("101"), B: P("102") }),
+            standing: raceStanding("chartX:05", { del: true }),
+        });
+        await expect(save({ wontRun: true })).resolves.toMatchObject({
+            status: "ok",
+        });
+        expect(written(":RS")).toEqual([]);
+    });
+
+    // 03 is seeded in both positions, 04 in only one.
+    test.each(["03", "04"])("refuses to mark seed heat %s", async (heat) => {
+        const { save, written } = chart();
+        await expect(
+            save({ heatNumber: heat, wontRun: true })
+        ).resolves.toEqual({
+            status: "error",
+            error: `Heat ${heat} has a seed, so it can't be marked as won't run.`,
+        });
+        expect(written(":Bp")).toEqual([]);
     });
 });

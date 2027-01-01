@@ -15,6 +15,7 @@ function heatIsComplete(states = []) {
 
     return states.some(
         (state) =>
+            state.bracketClass === "wontRun" ||
             state.bracketClass === "haveBye" ||
             state.bracketClass === "haveForfeit"
     );

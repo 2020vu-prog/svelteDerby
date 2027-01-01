@@ -108,11 +108,10 @@
                     )[0];
 
                     //Only subtract phases for extra runoff if it's not going to be used.
+                    //If it's marked as won't run, the heat loop below subtracts it.
                     if (
-                        secondaryRunoffbpFromDexie &&
-                        secondaryRunoffbpFromDexie.pos &&
-                        secondaryRunoffbpFromDexie.pos.A &&
-                        secondaryRunoffbpFromDexie.pos.A.ptcp
+                        secondaryRunoffbpFromDexie?.wontRun ||
+                        secondaryRunoffbpFromDexie?.pos?.A?.ptcp
                     ) {
                     } else {
                         totalHeats--;
@@ -140,12 +139,15 @@
                             completedHeats++;
                         }
                     } else {
-                        //If a raceStanding does not exist, check to see if that race bracketPosition contains a bye/forfeit
+                        //If a raceStanding does not exist, check to see if that heat won't run or contains a bye/forfeit
 
                         var bp = bpListFromDexie.filter((a) => {
                             return a.SK == `${bmd.SK}:${heatNum}`;
                         })[0];
-                        if (bp && bp.pos) {
+                        if (bp?.wontRun) {
+                            totalHeats--;
+                            totalPhases -= 2;
+                        } else if (bp && bp.pos) {
                             var accountedFor = false;
                             ["A", "B"].forEach(function (pos) {
                                 if (bp.pos[pos] && !accountedFor) {

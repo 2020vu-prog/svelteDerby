@@ -17,6 +17,7 @@
     import {
         participantValid,
         participantFocusCompletion,
+        getChartJson,
     } from "#src/utils.js";
     import {
         createPermissionStore,
@@ -33,6 +34,11 @@
         RoutePermission.CHART_POSITION
     );
 
+    // Only heats fed entirely by other heats can be marked as won't run: not
+    // seed heats, and not final places, which open here too (Place5).
+    var canMarkWontRun = false;
+    var wontRun = false;
+
     var submitDisabled = false;
     var submitSpinning = false;
     var submitFocused = false;
@@ -41,6 +47,8 @@
     onMount(async () => {
         mounted = true;
         resetForm();
+        // Not awaited: this may fetch, and must not hold up entering cars.
+        loadCanMarkWontRun();
         await refreshChartFromDb();
         await tick();
         focusClickedField();
@@ -67,6 +75,15 @@
             input?.focus();
         }
     }
+    async function loadCanMarkWontRun() {
+        const heat = params.chartPosition;
+        const bmdFromDexie = await db.BracketMetaData.get(params.chartId);
+        if (!bmdFromDexie) return;
+        const chartJson = await getChartJson(bmdFromDexie);
+        canMarkWontRun =
+            !!chartJson?.progress?.[heat] &&
+            !["A", "B"].some((ab) => chartJson.seeds?.includes(heat + ab));
+    }
     const refreshChartFromDb = async (trigger) => {
         log.debug("refreshChartFromDb data:", trigger);
 
@@ -77,6 +94,7 @@
         if (jsonFromDexie) {
             const entityFactory = new EntityFactory({});
             bposFromDexie = entityFactory.build(jsonFromDexie);
+            wontRun = !!bposFromDexie.wontRun;
             ["A", "B"].forEach((ab) => {
                 posForm[ab].carNumber = bposFromDexie.getPtcpNumber(ab);
                 if (bposFromDexie.getPtcpStatus(ab)) {
@@ -175,6 +193,11 @@
             return;
         }
 
+        // Only when changed, so saving cars never touches it.
+        if (wontRun !== !!bposFromDexie?.wontRun) {
+            req.wontRun = wontRun;
+        }
+
         submitSpinning = true;
 
         $axios
@@ -182,6 +205,7 @@
             .then((response) => {
                 log.debug("addChartPosition axios success ", response);
                 if (response.data.error) {
+                    submitSpinning = false;
                     pushMessage({
                         text: response.data.error,
                         type: "error",
@@ -254,6 +278,13 @@
     .container {
         padding: 2px 16px;
     }
+
+    .wont-run-help {
+        max-width: 30rem;
+        margin: 0;
+        color: dimgray;
+        font-size: 0.875rem;
+    }
 </style>
 
 <h2>Heat: {params.chartPosition}</h2>
@@ -324,6 +355,24 @@
             </div>
         </div>
     </div>
+    {#if canMarkWontRun && ($canEditChartPosition || wontRun)}
+        <br />
+        <label>
+            Won't run:
+            <input
+                type="checkbox"
+                class="big"
+                aria-describedby="wontRunHelp"
+                bind:checked={wontRun}
+                disabled={!$canEditChartPosition}
+            />
+        </label>
+        <p id="wontRunHelp" class="wont-run-help">
+            For a heat you don't plan to race, such as 5th-8th place. It gets no
+            pending race, no one advances from it, and it doesn't count toward
+            the chart's progress.
+        </p>
+    {/if}
     <br />
     <br />
     <br />

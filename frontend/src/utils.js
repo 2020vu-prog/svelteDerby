@@ -622,6 +622,9 @@ export async function augmentChartState(
             bracketClass = "complete";
         }
         log.debug("isSeed2: ", isSeed, bracketClass);
+    } else if (bpFromDexie?.wontRun) {
+        bracketClass = "wontRun";
+        if (!position?.ptcp && disposition != "bye") posHtml = " - Won't run";
     }
 
     //await getChartImage(bmdFromDexie.imgPath);

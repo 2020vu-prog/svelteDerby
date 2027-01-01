@@ -115,3 +115,13 @@ test("shows the championship instead of a challenger column to its right", () =>
         );
     }
 });
+
+test("treats heats marked as won't run as finished", () => {
+    assert.deepEqual(
+        getInitialHiddenColumnIds(layout, {
+            1: states("ready", { rsFromDexie: {} }),
+            2: states("wontRun"),
+        }),
+        ["column-2"]
+    );
+});

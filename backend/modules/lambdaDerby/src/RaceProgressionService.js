@@ -190,6 +190,11 @@ class RaceProgressionService {
             }
         }
 
+        if (!srcRs && bracketPos.wontRun) {
+            log.debug("advanceChartPos: heat won't run:", bracketPos.SK);
+            return;
+        }
+
         if (!srcRs && bracketPos.isReadyToAddPending) {
             const pendingRC = await this.addPendingFromChartPos(
                 srcRs,
@@ -591,6 +596,14 @@ class RaceProgressionService {
         }
         return [];
     }
+    /** True when either position of this heat is a starting seed. */
+    async isSeedHeat(orgId, sk) {
+        const [chartId, heat] = sk.split(":");
+        const [, combined] = await this.getCachedBmd(orgId, chartId);
+        const seeds = combined?.seeds || [];
+        return ["A", "B"].some((ab) => seeds.includes(heat + ab));
+    }
+
     async addOrUpdateChartPosition(json) {
         log.debug("BEGIN: addOrUpdateChartPosition: " + JSON.stringify(json));
 
@@ -604,6 +617,23 @@ class RaceProgressionService {
             json.SK
         );
         log.debug("posFound", posFound);
+
+        if (json.wontRun && !posFound?.wontRun) {
+            if (await this.isSeedHeat(json.orgId, json.SK)) {
+                return {
+                    status: "error",
+                    error: `Heat ${json.SK.replace(/.*:/, "")} has a seed, so it can't be marked as won't run.`,
+                };
+            }
+            const rs = await this.loadRaceStandingFromBracketPos(json);
+            if (rs && !rs.del) {
+                return {
+                    status: "error",
+                    error: `Heat ${json.SK.replace(/.*:/, "")} already has a race. Delete the race before marking the heat as won't run.`,
+                };
+            }
+        }
+
         if (!posFound) {
             log.debug("addOrUpdateChartPosition add needed:", posFound);
             // Add
@@ -612,6 +642,8 @@ class RaceProgressionService {
             log.debug("addOrUpdateChartPosition update needed:", posFound);
             const mergedPos = Object.assign(posFound.pos, json.pos);
             log.debug("addOrUpdateChartPosition mergedPos:", mergedPos);
+            // Cars advancing into the heat don't send wontRun; keep what's saved.
+            if (json.wontRun !== undefined) posFound.wontRun = json.wontRun;
             json = posFound;
             json.pos = mergedPos;
         }

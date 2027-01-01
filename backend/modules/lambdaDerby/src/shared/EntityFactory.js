@@ -302,7 +302,9 @@ pos: [
 */
 const BrackePosLit = "BracketPos";
 entityFactories[BrackePosLit] = class BracketPos extends EntityBase {
-    static members = ["hn", "pos", "hs"];
+    // wontRun: this heat will not be raced (for example 5th-8th place), so it
+    // gets no pending race and doesn't count toward chart progress.
+    static members = ["hn", "pos", "hs", "wontRun"];
     static canBuild(json) {
         // client should populate SK for bracketMetaData!
         return json.PK && json.PK.endsWith(BracketPosEid) && json.SK;

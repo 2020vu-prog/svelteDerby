@@ -59,6 +59,9 @@
                     {bp.pos[pos].ptcp}
                 </li>
             {/each}
+            {#if bp.wontRun}
+                <li class="list-group-item">Won't run</li>
+            {/if}
         </ul>
     </CardBody>
 </Card>

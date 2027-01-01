@@ -147,7 +147,15 @@
         log.debug("chartIsEmpty bracketPosKey: ", bracketPosKey);
         const bp = await db.BracketPos.where(":id").startsWith(bracketPosKey);
         log.debug("chartIsEmpty got: ", bp);
-        bp.count(function (count) {
+        // Heats marked as won't run before the draw have no cars yet.
+        const filled = bp.filter(
+            ({ wontRun, pos }) =>
+                !wontRun ||
+                Object.values(pos || {}).some(
+                    (slot) => slot.ptcp || slot.status === "bye"
+                )
+        );
+        filled.count(function (count) {
             log.debug("chartIsEmpty Found: " + count);
             if (count == 0) {
                 chartIsEmpty = true;
