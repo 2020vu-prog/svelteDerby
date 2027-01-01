@@ -15,6 +15,7 @@ vi.mock("#src/routes/frontendPermissions.js", async () => {
 });
 vi.mock("#src/eventDb.js", () => ({
     db: {
+        BracketMetaData: { get: vi.fn(() => Promise.resolve(undefined)) },
         BracketPos: { get: vi.fn(() => Promise.resolve(undefined)) },
         RaceStanding: { get: vi.fn(() => Promise.resolve(undefined)) },
     },
@@ -36,6 +37,7 @@ vi.mock("#src/utils.js", () => ({
     participantValid: (ptcp) => ptcp && ptcp.toString().length >= 1,
     participantFocusCompletion: (ptcp) => ptcp && ptcp.toString().length == 3,
     getRaceTypeEmoji: () => "",
+    getChartJson: vi.fn(),
 }));
 vi.mock("#src/RaceStanding.svelte", async () => ({
     default: (await import("#src/testing/EmptyComponent.svelte")).default,

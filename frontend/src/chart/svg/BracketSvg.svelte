@@ -1144,4 +1144,9 @@
     .heat:has(.slot.pendingSeed) > rect {
         stroke: red;
     }
+    .heat:has(.slot.wontRun) > rect {
+        fill: lightgray;
+        stroke: gray;
+        stroke-dasharray: 10 6;
+    }
 </style>

@@ -91,7 +91,7 @@ Required` heat to the same column as the championship heat that creates it,
   using this precedence: `pendingSeed`, `ready`, `phaseOneComplete`, `complete`.
   Hidden-column status must continue to refresh.
 - Initially hide columns with no participant car numbers and columns whose
-  required heats are all complete. If that hides the entire chart, retain the
+  required heats are all complete or marked as won't run. If that hides the entire chart, retain the
   championship column for a completed event or the seed-bearing columns for an
   event that has not begun. User visibility changes take precedence after this
   one-time initialization.
