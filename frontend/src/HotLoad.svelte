@@ -25,6 +25,8 @@
         developerMode,
         mp3Playing,
         mqttReconnectStats,
+        mqttState,
+        mqttHeardAt,
         deliveryEnvelopeCount,
     } from "#src/stores.js";
     //import { mqtt } from "mqtt";
@@ -96,23 +98,20 @@
     }
 
     function applyBtnClass() {
-        if (isArchived()) {
-            btnClass = "btn-secondary";
-            return;
-        }
-        if (!$mqttEnabled) {
-            btnClass = "btn-secondary";
-            return;
-        }
-        if (activeIotWatch["errors"].length > 0) {
-            btnClass = "btn-danger";
-            return;
-        }
-        if (mqClient && mqClient.connected) {
-            btnClass = "btn-success";
-        } else {
-            btnClass = "btn-warning";
-        }
+        $mqttState = getMqttState();
+        btnClass = {
+            off: "btn-secondary",
+            live: "btn-success",
+            down:
+                activeIotWatch["errors"].length > 0
+                    ? "btn-danger"
+                    : "btn-warning",
+        }[$mqttState];
+    }
+    function getMqttState() {
+        if (isArchived() || !$mqttEnabled) return "off";
+        if (activeIotWatch["errors"].length > 0) return "down";
+        return mqClient && mqClient.connected ? "live" : "down";
     }
     function resetMqtt() {
         log.debug("resetMqtt");
@@ -307,6 +306,9 @@
             }));
             client.on("message", onMsgGeneric);
             client.on("connect", () => onConnect(client));
+            client.on("packetreceive", () => {
+                if (client === mqClient) $mqttHeardAt = Date.now();
+            });
             client.on("disconnect", applyBtnClass);
             client.on("close", applyBtnClass);
             client.on("offline", applyBtnClass);
