@@ -1,53 +1,35 @@
 <script>
     import log from "loglevel";
 
-    import {
-        Card,
-        CardBody,
-        CardHeader,
-        CardTitle,
-        Badge,
-    } from "#src/ui/index.js";
-
-    import { push, pop, replace } from "svelte-spa-router";
-    import { faBackward } from "@fortawesome/free-solid-svg-icons/faBackward";
-    import { faForward } from "@fortawesome/free-solid-svg-icons/faForward";
+    import { push } from "svelte-spa-router";
     import { faVideo } from "@fortawesome/free-solid-svg-icons/faVideo";
     import { faVolumeUp } from "@fortawesome/free-solid-svg-icons/faVolumeUp";
     import Icon from "fa-svelte";
 
-    import SpinnerButton from "#src/SpinnerButton.svelte";
-    import { doRefreshBlocks } from "#src/stores.js";
+    import { Card } from "#src/ui/index.js";
     import {
+        dateChangeLabel,
         hhmmssFmt,
-        mmddyyFmt,
-        sleep,
         extractS3VideoMeta,
     } from "#src/utils.js";
     import { onMount } from "svelte";
     import {
         axios,
         raceConfig,
-        pushMessage,
         mediaFileType,
         mediaFilter,
         videoHref,
     } from "#src/stores.js";
-    import { tick } from "svelte";
     import { db } from "#src/eventDb.js";
-    import MediaViewer from "#src/MediaViewer.svelte";
+    import Annotate from "#src/Annotate.svelte";
     import CarFilter from "#src/CarFilter.svelte";
 
     export let params = {};
-    var vtime = 1;
-
     var loadingMedia = true;
     var rpFromDexie;
     var mediaList = [];
-    var selectedVideo;
     var selectedAudio;
     var linkFrom = "";
-    var paused = true;
     const SKIP_PREFIX = "_SKIP_";
     const ALL_PREFIX = "_ALL_";
 
@@ -62,15 +44,11 @@
             log.debug("rpFromDexie:", rpFromDexie);
 
             mediaList = await listAndSortMedia(getMediaPrefix(rpFromDexie));
-            loadingMedia = false;
-            return;
-        }
-        if (params.dbName === "*") {
+        } else if (params.dbName === "*") {
             linkFrom = ALL_PREFIX;
             mediaList = await listAndSortMedia([ALL_PREFIX]); // get all!
-            loadingMedia = false;
-            return;
         }
+        loadingMedia = false;
     });
     function getMediaPrefix(racePhase) {
         const rc = [];
@@ -101,7 +79,7 @@
             listM.push(...(await listMedia(prefixSeedList[i], i)));
         }
 
-        // Sort on the same effective time getMediaMMDDYYHHMMSS() displays
+        // Sort on the same effective time the list displays
         // (a video's embedded tgtTimeMs when present, else LastModified)
         // -- sorting on LastModified alone put videos out of order
         // relative to what their own displayed timestamp shows, since a
@@ -154,46 +132,27 @@
         }
         return [];
     }
-    $: {
-        console.log(`video changed: ${selectedVideo}`);
-        vtime = 0;
-        futureVtime(1);
-        paused = true;
-    }
-    async function futureVtime(vp) {
-        //        await sleep(5000)
-        await tick();
-        vtime = vp;
-    }
-    async function showMedia(key) {
-        selectedVideo = null;
-        selectedAudio = null;
-        $videoHref = getMediaHref(key);
-        // await tick();
-        if (key.toString().endsWith(".mp3"))
-            //new Audio(getMediaHref(key)).play();
-            selectedAudio = key;
-        else {
-            //document.location = getMediaHref(key);
-            push("/mediaDemo");
+    function showMedia(key) {
+        if (isAudio(key)) {
+            selectedAudio = selectedAudio === key ? null : key;
             return;
-
-            selectedVideo = key;
         }
-        paused = true;
+        $videoHref = getMediaHref(key);
+        push("/mediaDemo");
+    }
+    function isAudio(key) {
+        return key.endsWith(".mp3");
     }
     function getMediaHref(key) {
         return `/${key}`;
     }
-    function getMediaMMDDYYHHMMSS(mediaItem) {
-        const d = getEffectiveTimeMs(mediaItem);
-        return mmddyyFmt(d) + " " + hhmmssFmt(d);
-    }
-
     function getDisplayName(key) {
         const meta = extractS3VideoMeta(key);
         if (meta && (meta.perspective || meta.timerName)) {
-            return `${meta.timerName} ${meta.perspective}`;
+            return `${meta.timerName} ${meta.perspective}`.trim();
+        }
+        if (/\/msg\/\d+\.mp3$/.test(key)) {
+            return "Announcement"; // saved as msg/<time>.mp3
         }
 
         if (linkFrom == ALL_PREFIX) {
@@ -217,162 +176,110 @@
             }
         }
         const filter = mediaFilter.trim().toLowerCase();
-        return !filter || lcKey.includes(filter);
+        return (
+            !filter ||
+            lcKey.includes(filter) ||
+            getDisplayName(item.Key).toLowerCase().includes(filter)
+        );
     }
-    let animateDir = 0;
-    let animateRequest = 0;
-    function slowV(direction) {
-        animateDir = direction;
-        animateRequest = Date.now();
-        animateLoop(animateRequest);
-        //log.debug("slowV",direction)
-    }
-    async function animateLoop(arParam) {
-        //log.debug("animateLoop ad",animateDir)
-
-        while (animateDir != 0 && arParam === animateRequest) {
-            await sleep(200);
-            stepMedia(animateDir);
-        }
-    }
-    function stepMedia(direction) {
-        const step = 0.02;
-        vtime = vtime + step * direction;
-    }
-    function mediaDemo() {
-        push("/mediaDemo");
-    }
+    $: shownMedia = getMediaItems(mediaList, $mediaFileType, $mediaFilter).map(
+        (item) => ({
+            key: item.Key,
+            at: getEffectiveTimeMs(item),
+            name: getDisplayName(item.Key),
+        })
+    );
 </script>
 
 <style>
     .filter-black {
         filter: saturate(100%) brightness(0%);
     }
-
-    div :global(.xLargeIcon) {
-        font-size: 28px;
+    .media-row {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        color: inherit;
+        display: flex;
+        gap: 0.75rem;
+        margin: 0;
+        padding: 0.5rem 0.75rem;
+        text-align: left;
+        width: 100%;
+    }
+    .media-row:focus-visible {
+        outline: 2px solid var(--bs-info);
+    }
+    .media-icon {
+        align-items: center;
+        background-color: var(--bs-info);
+        border-radius: 50%;
+        color: white;
+        display: flex;
+        flex: none;
+        height: 40px;
+        justify-content: center;
+        width: 40px;
+    }
+    .media-name {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+    audio {
+        display: block;
+        padding: 0 0.75rem 0.75rem;
+        width: 100%;
     }
 </style>
 
-<div style="height: fill-parent">
-    <h3>
-        Media List <CarFilter filterStore={mediaFilter} defaultAlphanumeric />
-    </h3>
-    {#if loadingMedia}
-        <div
-            style="margin: 0; position: absolute; top: 50%; left: 50%;
-            -ms-transform: translate(-50%, -50%); transform: translate(-50%,
-            -50%); text-align:center;"
-        >
-            <img
-                width="85"
-                height="85"
-                src="data/circles.svg"
-                alt="Loading..."
-                class="filter-black"
-            />
-            <h5>Loading Media</h5>
-        </div>
-    {/if}
-
-    {#if mediaList}
-        <p></p>
-        {#if mediaList.length == 0}
-            <h5>No media found.</h5>
-        {:else}
-            {#each getMediaItems(mediaList, $mediaFileType, $mediaFilter) as mediaItem (mediaItem.Key)}
-                <Card
-                    class="mt-3 border border-info"
-                    on:click={() => showMedia(mediaItem.Key)}
-                >
-                    <CardTitle
-                        class="bg-info text-white"
-                        style="text-align: center;"
-                    >
-                        {getMediaMMDDYYHHMMSS(mediaItem)}
-                    </CardTitle>
-                    <CardBody>
-                        <span style="display: inline; height:fill-parent">
-                            <Icon
-                                class="xLargeIcon"
-                                icon={mediaItem.Key.endsWith(".mp3")
-                                    ? faVolumeUp
-                                    : faVideo}
-                            />
-                        </span>
-                        &nbsp;&nbsp;
-                        <div style="display: inline; height: fill-parent">
-                            {getDisplayName(mediaItem.Key)}
-                        </div>
-
-                        {#if selectedVideo === mediaItem.Key}
-                            <br />
-                            <video
-                                width="320"
-                                height="240"
-                                controls
-                                bind:currentTime={vtime}
-                                bind:paused={paused}
-                            >
-                                <source
-                                    src={getMediaHref(selectedVideo)}
-                                    type="video/mp4"
-                                />
-                                Your browser does not support the video tag.
-                            </video>
-                        {/if}
-                        {#if selectedAudio === mediaItem.Key}
-                            <audio controls>
-                                <source
-                                    src={getMediaHref(selectedAudio)}
-                                    type="audio/mpeg"
-                                />
-                                Your browser does not support the audio element.
-                            </audio>
-                        {/if}
-                    </CardBody>
-                </Card>
-            {/each}
-        {/if}
-        <!--
-            <span
-                            on:click={() => stepMedia(-1)}
-                            on:mousedown={()=>slowV(-1)}
-                            on:touchstart={()=>slowV(-1)}
-                            on:mouseup={()=>slowV(0)}
-                            on:touchend={()=>slowV(0)}
+<h4>
+    Media List
+    <CarFilter filterStore={mediaFilter} defaultAlphanumeric />
+</h4>
+{#if loadingMedia}
+    <div class="text-center mt-5" role="status">
+        <img
+            width="85"
+            height="85"
+            src="data/circles.svg"
+            alt=""
+            class="filter-black"
+        />
+        <h5 class="mt-3">Loading Media</h5>
+    </div>
+{:else if mediaList.length === 0}
+    <p>No media found.</p>
+{:else if shownMedia.length === 0}
+    <p>
+        No media matches the filter{$mediaFileType
+            ? ` or your preferred file format (${$mediaFileType})`
+            : ""}.
+    </p>
+{:else}
+    {#each shownMedia as { key, at, name }, i (key)}
+        <Annotate
+            text={dateChangeLabel(at, shownMedia[i - 1]?.at)}
+            style="margin-top: 1rem"
+        />
+        <Card class="mt-2 border border-info">
+            <button
+                type="button"
+                class="media-row"
+                aria-expanded={isAudio(key) ? selectedAudio === key : undefined}
+                on:click={() => showMedia(key)}
             >
-            <p></p>
-                            <Icon
-                            class="xLargeIcon"
-                            icon={ faBackward}
-                        />
-        </span>
-        &nbsp;
-        &nbsp;
-        &nbsp;
-        &nbsp;
-        &nbsp;
-            <span
-                            on:click={() => stepMedia(+1)}
-                            on:mousedown={()=>slowV(+1)}
-                            on:touchstart={()=>slowV(+1)}
-                            on:mouseup={()=>slowV(0)}
-                            on:touchend={()=>slowV(0)}
-            >
-                            <Icon
-                            class="xLargeIcon"
-                            icon={ faForward}
-                        />
-            <p></p>
-        </span>
-    -->
-    {:else}
-        <b>No Media found</b>
-    {/if}
-    <!--
-
-                            <MediaViewer/>
-    <SpinnerButton onClick={mediaDemo}>demo</SpinnerButton>
-                            -->
-</div>
+                <span class="media-icon">
+                    <Icon icon={isAudio(key) ? faVolumeUp : faVideo} />
+                </span>
+                <span class="media-name">{name}</span>
+                <span class="text-muted">{hhmmssFmt(at)}</span>
+            </button>
+            {#if selectedAudio === key}
+                <audio controls src={getMediaHref(key)}>
+                    Your browser does not support the audio element.
+                </audio>
+            {/if}
+        </Card>
+    {/each}
+{/if}

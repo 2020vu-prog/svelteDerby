@@ -1,102 +1,139 @@
 <script>
-    import {
-        Card,
-        CardBody,
-        CardHeader,
-        CardTitle,
-        Badge,
-    } from "#src/ui/index.js";
+    import { Badge, Card } from "#src/ui/index.js";
     import { tutorial as Timer } from "@rr1.us/timer_protobuf";
     import { Base64 } from "js-base64";
-    import EllipsisButton from "#src/EllipsisButton.svelte";
+    import { faStopwatch } from "@fortawesome/free-solid-svg-icons/faStopwatch";
+    import Icon from "fa-svelte";
     import log from "loglevel";
     import { db } from "#src/eventDb.js";
     import { onMount } from "svelte";
-    import { push, pop, replace } from "svelte-spa-router";
+    import { push } from "svelte-spa-router";
     import { location } from "#src/routes/routerStores.js";
-    import { initialReloadRoute } from "#src/stores.js";
-    import { doRefreshBlocks } from "#src/stores.js";
+    import { doRefreshBlocks, initialReloadRoute } from "#src/stores.js";
+    import { timerTypeLabel } from "#src/timerTypes.js";
     import TimerPbHealth from "#src/TimerPbHealth.svelte";
     import SpinnerButton from "#src/SpinnerButton.svelte";
 
-    var tcFromDexie = [{ timerName: "Initializing..." }];
-    onMount(async () => {
-        refreshDataFromDb();
+    let timers = null; // until loaded
+    onMount(() => {
         $initialReloadRoute = $location;
     });
-    $: {
-        refreshDataFromDb($doRefreshBlocks);
-    }
-    const refreshDataFromDb = async (trigger) => {
-        log.debug("tcl: refreshDataFromDb data:", trigger);
+    $: refreshDataFromDb($doRefreshBlocks);
 
-        tcFromDexie = await db.TimerPbConfig.toArray();
-        //tcFromDexie=[]
-        for (let tcd of tcFromDexie) {
-            const tcInit = Base64.toUint8Array(tcd.pb);
-            log.debug("refreshDataFromDb: 1:", tcInit);
-            const c = Timer.TimerConfig.decode(tcInit);
-            Object.assign(tcd, c);
-            log.debug("refreshDataFromDb: 2:", tcd);
-            tcd.sortKey = `${tcd.seq}-${tcd.timerName}`;
-        }
-    };
-    const navToTcDetail = (tc) => {
-        log.debug("navToTcDetail:", tc);
-        push(
-            `/timerConfigElapsed?timerName=${tc.SK}&timerId=${tc.timerMqttClientId}`
-        );
-    };
-    function getSortedTc(tcFromDexie) {
-        tcFromDexie.sort((a, b) => {
+    async function refreshDataFromDb(trigger) {
+        log.debug("tcl: refreshDataFromDb data:", trigger);
+        const records = await db.TimerPbConfig.toArray();
+        timers = records.map(decodeTimer).sort((a, b) => {
             return a.sortKey.localeCompare(b.sortKey);
         });
-
-        return tcFromDexie;
     }
+    function decodeTimer(record) {
+        const config = Timer.TimerConfig.decode(Base64.toUint8Array(record.pb));
+        log.debug("tcl: decoded:", config);
+        return {
+            SK: record.SK,
+            name: config.timerName,
+            seq: config.seq,
+            type: timerTypeLabel(config.sensorLogic),
+            inactive: config.deleted,
+            timerId: config.timerMqttClientId,
+            sortKey: `${config.seq}-${config.timerName}`,
+        };
+    }
+    const navToTcDetail = (timer) => {
+        push(
+            `/timerConfigElapsed?timerName=${timer.SK}&timerId=${timer.timerId}`
+        );
+    };
     function provisionWifi() {
         push("/provisionWifi");
-        //push("/RpList")
-        //showToolbar = !showToolbar;
-    }
-    function annotat(tc) {
-        if (tc && tc.pb) {
-            const tcBin = Base64.toUint8Array(tc.pb);
-            const tcObject = Timer.TimerConfig.decode(tcBin);
-
-            log.debug("annotat: ", tcObject);
-            if (tcObject.deleted) {
-                return "[Inactive]";
-            }
-        }
-        return "";
     }
 </script>
 
 <h4>Race Timers</h4>
-First Timer added will be finish line timer. Subsequent additions may be used to report
-elapsed time split(s).
-<p></p>
-{#each getSortedTc(tcFromDexie) as tc (tc.at)}
-    <Card class="mtj-3 border border-info">
-        <CardHeader class="bg-info text-white">
-            <CardTitle>
-                <span on:keyup={() => {}} on:click={() => navToTcDetail(tc)}>
-                    {tc.sortKey}
-                    <nbsp></nbsp>
-                    {annotat(tc)}
+<p class="text-muted">
+    The first timer you add is the finish line timer. Others can report elapsed
+    times along the track. They are listed from the starting ramp to the finish
+    line.
+</p>
+
+{#if timers}
+    {#each timers as timer (timer.SK)}
+        <Card class="mt-2 border border-info">
+            <button
+                type="button"
+                class="timer-row"
+                on:click={() => navToTcDetail(timer)}
+            >
+                <span class="timer-icon" class:inactive={timer.inactive}>
+                    <Icon icon={faStopwatch} />
                 </span>
-                <span class="spanRight">
-                    <TimerPbHealth
-                        timerName={tc.timerName}
-                        timerId={tc.timerMqttClientId}
-                    />
+                <span class="timer-details">
+                    <span>
+                        <b>{timer.name}</b>
+                        {#if timer.inactive}
+                            <Badge>Inactive</Badge>
+                        {/if}
+                    </span>
+                    <span class="text-muted small">
+                        Sequence {timer.seq} · {timer.type}
+                    </span>
                 </span>
-            </CardTitle>
-        </CardHeader>
-    </Card>
-{/each}
-<p></p>
-<SpinnerButton onClick={provisionWifi}>
-    Setup Timer WiFi Instructions
-</SpinnerButton>
+            </button>
+            <div class="timer-health">
+                <TimerPbHealth timerName={timer.name} timerId={timer.timerId} />
+            </div>
+        </Card>
+    {:else}
+        <p>No timers yet.</p>
+    {/each}
+{/if}
+
+<div class="mt-3">
+    <SpinnerButton onClick={provisionWifi}>
+        Setup Timer WiFi Instructions
+    </SpinnerButton>
+</div>
+
+<style>
+    .timer-row {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        color: inherit;
+        display: flex;
+        gap: 0.75rem;
+        margin: 0;
+        padding: 0.5rem 0.75rem;
+        text-align: left;
+        width: 100%;
+    }
+    .timer-row:focus-visible {
+        outline: 2px solid var(--bs-info);
+    }
+    .timer-icon {
+        align-items: center;
+        background-color: var(--bs-info);
+        border-radius: 50%;
+        color: white;
+        display: flex;
+        flex: none;
+        height: 40px;
+        justify-content: center;
+        width: 40px;
+    }
+    .timer-icon.inactive {
+        background-color: var(--bs-secondary);
+    }
+    .timer-details {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+    .timer-health {
+        overflow-wrap: anywhere;
+        padding: 0 0.75rem 0.25rem;
+    }
+</style>

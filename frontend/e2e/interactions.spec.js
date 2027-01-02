@@ -69,7 +69,7 @@ test("a timer chosen on the timer config screen is saved with the config, and th
     await page.getByRole("button", { name: "View Offline Timers" }).click();
     const timer = page.locator("input[name=activeTimerOption]").first();
     await expect(timer).toBeVisible();
-    // the label reads "<emoji> <timer id> <ip address> [<uptime>]"
+    // the label reads "<emoji> <timer id> <ip address> <status>"
     const timerId = (
         await page
             .locator("input[name=activeTimerOption] + label")
@@ -82,7 +82,7 @@ test("a timer chosen on the timer config screen is saved with the config, and th
     const posted = page.waitForRequest(
         (r) => r.method() === "POST" && /\/timerPbConfig$/.test(r.url())
     );
-    await page.getByRole("button", { name: "Update" }).click();
+    await page.getByRole("button", { name: "Add", exact: true }).click();
     // the form refuses to submit without a chosen timer, so this proves the
     // choice reached it; the timer id is what it saves
     expect(JSON.parse((await posted).postData())).toMatchObject({
