@@ -18,6 +18,7 @@
         pushMessage,
         axios,
         recentRefreshMs,
+        theme,
     } from "#src/stores.js";
 
     import SpinnerButton from "#src/SpinnerButton.svelte";
@@ -199,6 +200,11 @@
     const getRaceDate = (config) => {
         return config.at;
     };
+    // `at` is the time of the last save. Archiving saves the event, so an
+    // archived event's date is when it was archived.
+    const getRaceDateLabel = (config) => {
+        return config.archived ? "Archived" : "Updated";
+    };
     const fmtRaceDate = (config) => {
         return new Date(config.at).toLocaleDateString();
     };
@@ -253,9 +259,18 @@
                     <CardBody>
                         <div on:click={() => doSelect(eventConfig)}>
                             <a href="javascript:void(0);">
-                                [{fmtRaceDate(eventConfig)}]
                                 {getRaceName(eventConfig)}
                             </a>
+                            <Badge
+                                class="float-end"
+                                color="secondary"
+                                style={eventConfig.archived
+                                    ? null
+                                    : `background-color: ${$theme}`}
+                            >
+                                {getRaceDateLabel(eventConfig)}
+                                {fmtRaceDate(eventConfig)}
+                            </Badge>
                         </div>
                     </CardBody>
                 </Card>
