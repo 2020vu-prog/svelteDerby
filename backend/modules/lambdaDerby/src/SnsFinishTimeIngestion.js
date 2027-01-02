@@ -1,5 +1,6 @@
 "use strict";
 const log = require("loglevel");
+const { buildPaSsml } = require("./shared/paSsml.js");
 const EntityFactory = require("./shared/EntityFactory.js");
 
 class SnsFinishTimeIngestion {
@@ -16,8 +17,7 @@ class SnsFinishTimeIngestion {
     }
 
     async snsApplyPbLogMessage(snsMessageJson, snsPublishedTimestamp) {
-        // add ssml markup.  (svelte does this for manual announcements.)
-        const paMessage = `<speak>${snsMessageJson.logMessage.message}</speak>`;
+        const paMessage = buildPaSsml(snsMessageJson.logMessage.message);
         const orgId = snsMessageJson.timerConfig.orgId;
         const announceResults = this.newAnnounceResults();
         await announceResults.ttsAndPropagate(orgId, paMessage);

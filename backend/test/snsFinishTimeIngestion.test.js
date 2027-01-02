@@ -78,7 +78,7 @@ describe("snsApplyPbLogMessage", () => {
 
         expect(announce.ttsAndPropagate).toHaveBeenCalledWith(
             ORG_ID,
-            "<speak>hi</speak>"
+            '<speak><prosody volume="+12dB">hi</prosody></speak>'
         );
     });
 });

@@ -15,7 +15,7 @@
         const req = {
             orgId: $raceConfig.orgId,
             orgIz: $raceConfig.orgIz,
-            paMessage: `<speak>${announceText}</speak>`,
+            paMessage: announceText,
         };
 
         const endpoint = "/initiateAnnouncement";

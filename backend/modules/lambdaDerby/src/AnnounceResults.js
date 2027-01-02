@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const EntityFactory = require("./shared/EntityFactory.js");
 const log = require("loglevel");
+const { buildPaSsml } = require("./shared/paSsml.js");
 const {
     IoTDataPlaneClient,
     PublishCommand: IotPublishCommand,
@@ -197,12 +198,8 @@ class AnnounceResults {
     }
     async ttsAndPropagate(orgId, paMessage, mediaPrefix) {
         log.debug(`paMessage: ${orgId} ssml:`, paMessage);
-        const boostedSsml = paMessage.replace(
-            /^(\s*<speak\b[^>]*>)([\s\S]*)(<\/speak>\s*)$/,
-            '$1<prosody volume="+12dB">$2</prosody>$3'
-        );
         const mp3ObjectPath = await this.submitToPolly(
-            boostedSsml,
+            paMessage,
             orgId,
             mediaPrefix
         );
@@ -289,7 +286,7 @@ class AnnounceResults {
         );
 
         rc += `Call to race for ${spokenCarAndDriver1}.<p/>  Call to Race for ${spokenCarAndDriver2}.`;
-        const ssml = `<speak>${rc}</speak>`;
+        const ssml = buildPaSsml(rc);
         log.debug("callToRace ANNOUNCEMENT ssml: ", ssml);
         return ssml;
     }
@@ -313,10 +310,7 @@ class AnnounceResults {
             rc += ` In lane 2, is ${spokenCarAndDriver}.`;
         }
 
-        const ssml = `<speak>${rc}</speak>`.replace(
-            new RegExp("  *", "g"),
-            " "
-        );
+        const ssml = buildPaSsml(rc).replace(new RegExp("  *", "g"), " ");
 
         log.debug("NOB ANNOUNCEMENT RESULT ssml: ", ssml);
         return ssml;
@@ -371,7 +365,7 @@ class AnnounceResults {
             rc += overallMsg;
         }
 
-        const ssml = `<speak>${rc}</speak>`;
+        const ssml = buildPaSsml(rc);
         log.debug("ANNOUNCEMENT RESULT ssml: ", ssml);
         return ssml;
     }
