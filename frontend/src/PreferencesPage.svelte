@@ -1,8 +1,6 @@
 <script>
     import log from "loglevel";
 
-    import QRCode from "qrcode";
-
     import {
         theme,
         showBottomNav,
@@ -12,9 +10,7 @@
         mediaFileType,
         uiPageSize,
         mqttEnabled,
-        raceConfig,
         mqttPsUrlMap,
-        developerMode,
         timeFormat,
     } from "#src/stores.js";
 
@@ -41,45 +37,7 @@
     let timeFormatSelected;
     var selectedPageSize = undefined;
 
-    var qrCodeUrl = "";
-    var qrsvg = "";
-    function getHostname() {
-        const url = new URL(window.location.href);
-        return url.hostname;
-    }
-    async function getQrSvg() {
-        const myUrl = getUrl();
-        try {
-            qrsvg = await QRCode.toString(myUrl, { type: "svg" });
-            log.debug(qrsvg.length, ":", qrsvg);
-            //            console.log(await QRCode.toDataURL(myUrl,{type:'svg'}))
-            qrCodeUrl = await QRCode.toDataURL(myUrl);
-            log.debug(qrCodeUrl.length, ":", qrCodeUrl);
-            return qrCodeUrl;
-        } catch (err) {
-            console.error(err);
-        }
-        return "";
-    }
-    function getUrl(encode) {
-        const url = new URL(window.location.href);
-        const orgIz = $raceConfig.orgIz;
-        const orgId = $raceConfig.orgId;
-
-        let pport = "";
-        if (url.port) {
-            pport = `:${url.port}`;
-        }
-        const link = `${url.protocol}//${url.hostname}${pport}/#/as/${orgIz}/${orgId}`;
-        if (encode) {
-            return encodeURIComponent(link);
-        } else {
-            return link;
-        }
-    }
     onMount(async () => {
-        log.debug(`qr: ${getUrl()}`);
-        getQrSvg();
         if (getCacheKey()) {
             disableCache = true;
         } else {
@@ -153,17 +111,6 @@
     const updateTimeFormat = async () => {
         $timeFormat = timeFormatSelected;
     };
-
-    async function nativeShare() {
-        try {
-            await navigator.share({
-                text: "Soap Box Derby race results! Click the link to watch live.",
-                url: getUrl(),
-            });
-        } catch (err) {
-            log.debug("sharing err/abort:", err);
-        }
-    }
 </script>
 
 <style>
@@ -196,31 +143,6 @@
 
 <div class="settings">
     <h1>Preferences</h1>
-    <br />
-    <h2>Sharing</h2>
-    <hr />
-    <div style="text-align: center;">
-        <div style="max-width: 400px; margin-left: auto; margin-right: auto;">
-            {@html qrsvg}
-        </div>
-        <!--
-
-    <img
-        src={qrCodeUrl}
-        alt="{getUrl()}"
-        title=""
-    />
-    -->
-        <h3>{getHostname()}</h3>
-        {#if $developerMode}
-            <h6>{getUrl()}</h6>
-        {/if}
-        <button on:click={() => nativeShare()}
-            >Share <img style="width: 20px" src="share-solid.svg" /></button
-        >
-    </div>
-    <hr />
-
     <br />
     <h2>Functionality</h2>
     <hr />
@@ -424,9 +346,7 @@
             <button style="float: right; margin-right: 10px;">
                 About Page
             </button>
-            <h6>
-                Visit the about page to access event and version information.
-            </h6>
+            <h6>Visit the about page to access version information.</h6>
         </div>
         <hr />
     </div>

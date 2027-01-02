@@ -13,6 +13,7 @@
     import CarAndDriverVertical from "#src/CarAndDriverVertical.svelte";
     import ByLine from "#src/ByLine.svelte";
     import ComponentToolbar from "#src/ComponentToolBar.svelte";
+    import PlacementBadge from "#src/PlacementBadge.svelte";
     import EllipsisButton from "#src/EllipsisButton.svelte";
     import { onMount } from "svelte";
     import { push, replace } from "svelte-spa-router";
@@ -25,6 +26,7 @@
     import {
         safeGetAt,
         fmtChartPosition,
+        getPlaceLabels,
         getBracketLink,
         hhmmssFmt,
         getHistoryEntity,
@@ -44,6 +46,7 @@
     let rp = racePhase;
     let hhmmss;
     let chartPosition;
+    let places = "";
     let pendingNeeded = true;
     let bgColor;
     let phaseClass;
@@ -66,6 +69,7 @@
         rp = racePhase;
         hhmmss = hhmmssFmt(at);
         [chartPosition, pendingNeeded] = await fmtChartPosition(racePhase);
+        places = (await getPlaceLabels(racePhase)).header;
         bgColor = getBgColor(pendingNeeded);
         if (bgColor === "Gray") {
             phaseClass = "btn-light";
@@ -205,7 +209,10 @@
                     style="padding: 2px; border: 0; border-radius: 0"
                 >
                     <CardTitle style="align-items: center; padding: 0px 2px">
-                        <span on:click={gotoBracket}>{chartPosition}</span>
+                        <span on:click={gotoBracket}
+                            >{chartPosition}
+                            <PlacementBadge label={places} /></span
+                        >
                         <span
                             class="spanRight"
                             style="display: flex; align-items: center; gap: 0.5rem"
@@ -343,6 +350,13 @@
                                 </button>
                                 <br />
                                 {chartPosition}
+                                {#if places}
+                                    <br />
+                                    <PlacementBadge
+                                        class="bigText"
+                                        label={places}
+                                    />
+                                {/if}
                             </div>
 
                             <div class="column" style="text-align: center">

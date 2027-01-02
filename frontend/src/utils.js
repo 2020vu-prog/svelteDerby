@@ -18,6 +18,7 @@ import {
 } from "#src/stores.js";
 import { get } from "svelte/store";
 import { localConfigDb } from "#src/eventDb.js";
+import { ordinal } from "#src/timerColumns.js";
 import { escapeRegExp } from "#src/regexEscape.js";
 import { location as spaLocation } from "#src/routes/routerStores.js";
 
@@ -47,21 +48,77 @@ export async function getHistoryEntity(PK, SK, at) {
     log.debug("getHistoryEntity gave:", rc);
     return rc;
 }
-export async function getHeatAnnotation(bmd, heat) {
+async function getHeatDetail(bmd, heat) {
     try {
         const chartJson = await getChartJson(bmd);
         const progress = chartJson?.progress;
-        if (!progress) return "";
-        const detail =
+        if (!progress) return undefined;
+        return (
             progress[heat] ||
             Object.values(progress).find(
                 (d) => Number(d.HeatNumber) === Number(heat)
-            );
-        return detail?.Annotation || "";
+            )
+        );
     } catch (err) {
-        log.debug("getHeatAnnotation failed: " + err);
-        return "";
+        log.debug("getHeatDetail failed: " + err);
+        return undefined;
     }
+}
+function parsePlace(destination) {
+    const match = /^Place\s?(\d+)$/i.exec(destination || "");
+    return match ? Number(match[1]) : undefined;
+}
+// Undefined when the car in slot A isn't known to have run this race.
+async function didSlotAWin(standing) {
+    const bracketPos = await db.BracketPos.get(standing.bracketPos);
+    const slotA = bracketPos?.pos?.A?.ptcp;
+    const lane = standing.carNumbers.map(String).indexOf(String(slotA)) + 1;
+    return lane ? standing.isWinner(lane, 0) : undefined;
+}
+// The gold PlacementBadge labels for a RaceStanding or RacePhase, from the
+// places its heat decides. `header` is what is at stake ("W7/L8", or "L4" when
+// only the loser is placed) and stays until the result gives the cars their own
+// places in `cars` (["7th", "8th"], by lane).
+//
+// The first championship heat, "(AWINS?Place1:15B)", decides places only when
+// the car in slot A wins; B's win forces a second heat. Its header is "W1/L2*",
+// with `forcedSecondHeat` set once B has won.
+export async function getPlaceLabels(race) {
+    const none = { header: "", cars: ["", ""], forcedSecondHeat: false };
+    // Trial, hot, fun and bye runs decide no places.
+    if (!isPendingNeeded(race) || !race.bracketPos?.includes(":")) return none;
+    const [bmdKey, heat] = race.bracketPos.split(":");
+    const bmd = await db.BracketMetaData.get(bmdKey);
+    const detail = bmd && (await getHeatDetail(bmd, heat));
+    if (!detail) return none;
+
+    const destinations = [detail.WinnerDest, detail.LoserDest];
+    const ifAWins = destinations.map(
+        (dest) => /^\(AWINS\?([^:]+):[^)]+\)$/i.exec(dest || "")?.[1]
+    );
+    const conditional = ifAWins.some(Boolean);
+    const [winner, loser] = destinations.map((dest, index) =>
+        parsePlace(ifAWins[index] || dest)
+    );
+
+    // A RacePhase has no isComplete: one phase never decides the race.
+    const hasWinner = race.isComplete?.() && !race.isOverallTie();
+    const aWon = hasWinner && conditional && (await didSlotAWin(race));
+    if (hasWinner && (!conditional || aWon)) {
+        const places = race.isWinner(1, 0) ? [winner, loser] : [loser, winner];
+        return {
+            ...none,
+            cars: places.map((place) => (place ? ordinal(place) : "")),
+        };
+    }
+    const header = [winner && `W${winner}`, loser && `L${loser}`]
+        .filter(Boolean)
+        .join("/");
+    return {
+        ...none,
+        header: header && conditional ? `${header}*` : header,
+        forcedSecondHeat: Boolean(hasWinner) && aWon === false,
+    };
 }
 export async function fmtChartPosition(RpRs) {
     const pendingNeeded = isPendingNeeded(RpRs);
@@ -72,12 +129,7 @@ export async function fmtChartPosition(RpRs) {
         const bmd = await db.BracketMetaData.get(bmdKey);
         log.debug("found bmd:", bmd);
         if (bmd) {
-            const annotation = await getHeatAnnotation(bmd, heat);
-            const suffix = annotation ? ` (${annotation})` : "";
-            return [
-                `${bmd.bracketName} -- Heat: ${heat}${suffix}`,
-                pendingNeeded,
-            ];
+            return [`${bmd.bracketName} -- Heat: ${heat}`, pendingNeeded];
         }
     }
     if (RpRs.pt && RpRs.pt.startsWith("H")) {

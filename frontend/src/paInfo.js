@@ -1,7 +1,8 @@
 /**
  * @typedef {Object} PaInfoStatus
  * @property {string} label Text displayed on the driver card.
- * @property {boolean} winner Whether the status should receive winner emphasis.
+ * @property {boolean} [winner] Shown in green: a win in the race on the blocks.
+ * @property {boolean} [latest] Shown in gold: a result that just came in.
  */
 
 /**
@@ -79,6 +80,18 @@ export function getSoloCarNumber(race) {
 }
 
 /**
+ * Words a driver's results so they can be read aloud.
+ *
+ * @param {import("./driverInfo.js").ResultSummary} summary
+ * @returns {string} Such as "3 won, 1 lost", or "" before any result.
+ */
+export function formatRecord({ raced, won, tied }) {
+    if (!raced) return "";
+    const record = `${won} won, ${raced - won - tied} lost`;
+    return tied ? `${record}, ${tied} tied` : record;
+}
+
+/**
  * Builds winner-status labels for a race currently shown as next on blocks.
  *
  * For phase B, this also reports the driver's prior phase-A win when the
@@ -132,7 +145,9 @@ export function getNextOnBlocksStatuses(
 }
 
 /**
- * Builds overall and phase-specific winner statuses for a completed race.
+ * Builds overall and phase-specific winner statuses for a completed race. The
+ * results that just came in are emphasized: A after phase A, or B and the
+ * overall result after phase B.
  *
  * @param {Object|undefined} standing Completed RaceStanding-like value.
  * @param {number} lane One-based lane number.
@@ -142,6 +157,7 @@ export function getNextOnBlocksStatuses(
 export function getCompletedRaceStatuses(standing, lane, formatWinTime) {
     if (!standing) return [];
 
+    const latestPhases = standing.phase2Results ? [0, 2] : [1];
     const statusDefinitions = [
         { phase: 0, label: "Overall" },
         { phase: 1, label: "A" },
@@ -154,6 +170,6 @@ export function getCompletedRaceStatuses(standing, lane, formatWinTime) {
             label: `${label}: ${formatWinTime(
                 standing.getWinTime(lane, phase)
             )}`,
-            winner: phase === 0,
+            latest: latestPhases.includes(phase),
         }));
 }

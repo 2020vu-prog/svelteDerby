@@ -1,224 +1,177 @@
 <script>
-    export let params = {};
-    import CarAndDriver from "#src/CarAndDriver.svelte";
-    import { safeGetAt } from "#src/utils.js";
-    import { driverMap, racePhaseMap, standingsMap } from "#src/stores.js";
-
-    import { db } from "#src/eventDb.js";
-    import { onMount } from "svelte";
-
-    const EntityFactory = require("../../backend/modules/lambdaDerby/src/shared/EntityFactory.js");
-
+    import log from "loglevel";
     import { spring } from "svelte/motion";
     import Pie from "#src/Pie.svelte";
+    import RaceStanding from "#src/RaceStanding.svelte";
+    import { db } from "#src/eventDb.js";
+    import {
+        developerMode,
+        doRefreshBlocks,
+        driverMap,
+        standingsMap,
+    } from "#src/stores.js";
+    import { getSelectedChartView } from "#src/chart/ChartViewSelection.js";
+    import { formatWinTime } from "#src/utils.js";
+    import {
+        getDriverPlacements,
+        getDriverRaces,
+        getDriverStats,
+    } from "#src/driverInfo.js";
 
-    var racePhaseList = Object.values($racePhaseMap);
-    racePhaseList = racePhaseList.filter((a) => {
-        return a.cn.indexOf(params.number) > -1 && !a.del;
-    });
+    export let params = {};
 
-    var numPhasesRaced = racePhaseList.length;
-    var numPhasesWon = 0;
-    var phaseWinSum = 0;
+    $: number = params?.number;
+    $: driver = number ? $driverMap[number] : undefined;
+    $: stats = getDriverStats($standingsMap, number);
 
-    var standingsList = Object.values($standingsMap);
-    standingsList = standingsList.filter((a) => {
-        return a.cn.indexOf(params.number) > -1 && !a.del;
-    });
-
-    racePhaseList = racePhaseList.filter((a) => {
-        //find rs for this rp
-        var rs = standingsList.filter((b) => {
-            return b.Bp === a.Bp;
-        })[0];
-        if (!rs) return false;
-        return (
-            (rs.ph1 && arraysEqual(rs.ph1, a.phr)) ||
-            (rs.ph2 && arraysEqual(rs.ph2, a.phr.slice().reverse()))
+    // Charts live only in Dexie. HotLoad writes them there before it bumps
+    // doRefreshBlocks, so each bump is the cue to read them again.
+    let charts;
+    $: loadCharts($doRefreshBlocks);
+    let latestLoad = 0;
+    async function loadCharts() {
+        const thisLoad = ++latestLoad;
+        try {
+            const [brackets, positions] = await Promise.all([
+                db.BracketMetaData.toArray(),
+                db.BracketPos.toArray(),
+            ]);
+            if (thisLoad === latestLoad) charts = { brackets, positions };
+        } catch (err) {
+            log.error("DriverInfo: unable to load charts", err);
+        }
+    }
+    $: placements =
+        charts &&
+        getDriverPlacements(
+            charts.positions,
+            charts.brackets,
+            $standingsMap,
+            number
         );
-    });
-    racePhaseList.forEach(function (item) {
-        const entityFactory = new EntityFactory({});
-        var entityRP = entityFactory.build(item);
-        if (
-            entityRP.isWinner(item.cn.indexOf(String(params.number)) + 1, false)
-        ) {
-            numPhasesWon++;
-            phaseWinSum += Math.abs(entityRP.getPhaseDeltaMS());
-        }
-    });
 
-    var numHeatsRaced = standingsList.length;
-    var numHeatsWon = 0;
-    var heatWinSum = 0;
-    standingsList.forEach(function (item) {
-        if (item.del) {
-            numHeatsRaced--;
-            return;
-        }
-        const entityFactory = new EntityFactory({});
-        var entityStanding = entityFactory.build(item);
-        if (
-            entityStanding.isWinner(
-                item.cn.indexOf(String(params.number)) + 1,
-                0
-            ) == true
-        ) {
-            numHeatsWon++;
-            heatWinSum += entityStanding.getWinTime(
-                item.cn.indexOf(String(params.number)) + 1,
-                0
-            );
-        }
-    });
+    $: races = getDriverRaces($standingsMap, number);
+    $: raceGroups = [
+        {
+            title: "Pending/In Progress",
+            standings: races.pending,
+            empty: "No pending races.",
+        },
+        {
+            title: "Race History",
+            standings: races.history,
+            empty: "No finished races yet.",
+        },
+    ];
+    $: chartPath = getSelectedChartView($developerMode).path;
 
-    var bmdFromDexie;
-    var bpListFromDexie;
-    onMount(async () => {
-        bmdFromDexie = await db.BracketMetaData.toArray();
-        bpListFromDexie = await db.BracketPos.toArray();
-        bpListFromDexie.sort((a, b) => {
-            return a.at - b.at;
-        });
-        bpListFromDexie = bpListFromDexie.filter((a) => {
-            return (
-                (Object.values(a.pos)[0] &&
-                    Object.values(a.pos)[0].ptcp &&
-                    Object.values(a.pos)[0].ptcp == String(params.number)) ||
-                (Object.values(a.pos)[1] &&
-                    Object.values(a.pos)[1].ptcp &&
-                    Object.values(a.pos)[1].ptcp == String(params.number))
-            );
-        });
-        bpListFromDexie.forEach(function (bp) {
-            if (!placesMap[getNameFromBracketSK(bp.SK.split(":")[0])]) {
-                placesMap[getNameFromBracketSK(bp.SK.split(":")[0])] = "Raced";
-            }
-            if (
-                Object.keys(placeDisplayNameMap).indexOf(bp.SK.split(":")[1]) !=
-                -1
-            ) {
-                placesMap[getNameFromBracketSK(bp.SK.split(":")[0])] =
-                    placeDisplayNameMap[bp.SK.split(":")[1]];
-            }
-        });
-    });
-    const placeDisplayNameMap = {
-        "": "Raced",
-        Place1: "1st Place",
-        Place2: "2nd Place",
-        Place3: "3rd Place",
-        Place4: "4th Place",
-        Place5: "5th Place",
-        Place6: "6th Place",
-        Place7: "7th Place",
-        Place8: "8th Place",
-    };
-    var placesMap = {};
+    const phasePercent = spring(0, { stiffness: 0.08, damping: 1 });
+    const heatPercent = spring(0, { stiffness: 0.08, damping: 1 });
+    $: phasePercent.set(stats.phases.winPercentage);
+    $: heatPercent.set(stats.heats.winPercentage);
 
-    function getNameFromBracketSK(bracketSK) {
-        return bmdFromDexie.filter((a) => {
-            return a.SK == bracketSK;
-        })[0].bracketName;
-    }
-
-    var phaseWinPercentage = 0;
-    $: phaseWinPercentage = (numPhasesWon / numPhasesRaced) * 100;
-
-    const phaseStore = spring(0, { stiffness: 0.08, damping: 1 });
-    $: phaseStore.set(phaseWinPercentage ? phaseWinPercentage : 0);
-
-    var heatWinPercentage = 0;
-    $: {
-        if (bpListFromDexie) {
-            heatWinPercentage = (numHeatsWon / numHeatsRaced) * 100;
-        }
-    }
-    const heatStore = spring(0, { stiffness: 0.08, damping: 1 });
-    $: heatStore.set(heatWinPercentage ? heatWinPercentage : 0);
-
-    //https://stackoverflow.com/questions/3115982/how-to-check-if-two-arrays-are-equal-with-javascript
-    function arraysEqual(a, b) {
-        if (a === b) return true;
-        if (a == null || b == null) return false;
-        if (a.length !== b.length) return false;
-
-        // If you don't care about the order of the elements inside
-        // the array, you should sort both arrays here.
-        // Please note that calling sort on an array will modify that array.
-        // you might want to clone your array first.
-
-        for (var i = 0; i < a.length; ++i) {
-            if (a[i] !== b[i]) return false;
-        }
-        return true;
-    }
+    $: summaries = [
+        { label: "Phases", summary: stats.phases, percent: $phasePercent },
+        { label: "Heats", summary: stats.heats, percent: $heatPercent },
+    ];
 </script>
 
 <style>
-    .column {
-        float: left;
-        width: 50%;
+    .driver-info {
         text-align: center;
+        /* Lets the last card scroll clear of the floating help button, whose
+           top edge is 128px above the bottom of the screen (RouteHelp). */
+        padding-bottom: 136px;
     }
-
-    /* Clear floats after the columns */
-    .row:after {
-        content: "";
-        display: table;
-        clear: both;
+    .driver {
+        font-size: xx-large;
+    }
+    .sponsor {
+        font-size: large;
+        font-weight: bold;
+    }
+    .summaries {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-evenly;
+        gap: 1rem;
+    }
+    .entry {
+        padding: 0.25rem 0.5rem;
+    }
+    .race {
+        text-align: left;
+    }
+    h2 {
+        font-size: 1.5rem;
     }
 </style>
 
-<div style="font-size: xx-large; width: 100%; text-align: center">
-    <CarAndDriver
-        number={params.number}
-        at={safeGetAt($driverMap, params.number)}
-        isWinner=""
-        phaseLetter=""
-    />
-</div>
-<hr />
-<br />
-<br />
-<div class="row">
-    <div class="column">
-        <h2>Phases:</h2>
-        <Pie size={150} percent={$phaseStore} />
-        <br />
-        <strong>Phases Won:</strong>
-        {numPhasesWon}/{racePhaseList.length}
-        <br />
-        <strong>Avg. Win Time:</strong>
-        {phaseWinSum > 0 ? Math.round(phaseWinSum / numPhasesWon) : "--"} ms
-    </div>
-    <div class="column">
-        <h2>Heats:</h2>
-        <Pie size={150} percent={$heatStore} />
-        <br />
-        <strong>Heats Won:</strong>
-        {numHeatsWon}/{numHeatsRaced}
-        <br />
-        <strong>Avg. Win Time:</strong>
-        {heatWinSum > 0 ? Math.round(heatWinSum / numHeatsWon) : "--"} ms
-        <br />
-    </div>
-</div>
-<hr />
-<div style="width: 100%; text-align: center">
-    <h2>Placements:</h2>
-    {#if bpListFromDexie && bpListFromDexie.length > 0}
-        {#each Object.keys(placesMap) as bracketName}
-            <strong>{bracketName}:</strong>
-            {placesMap[bracketName]}
-            <br />
+<div class="driver-info">
+    {#if !number}
+        <p>Select a driver from the <a href="#/drivers">driver list</a>.</p>
+    {:else}
+        <div class="driver">
+            <b>{number}</b>
+            {driver?.name || ""}
+        </div>
+        {#if driver?.spon}
+            <div class="sponsor">{driver.spon}</div>
+        {/if}
+        {#if !driver && Object.keys($driverMap).length > 0}
+            <p>This car number is not in the event's driver list.</p>
+        {/if}
+        <hr />
+        <div class="summaries">
+            {#each summaries as { label, summary, percent } (label)}
+                <section aria-label={label}>
+                    <h2>{label}</h2>
+                    <Pie size={150} percent={percent} />
+                    <div>
+                        <strong>Won:</strong>
+                        {summary.won} of {summary.raced}
+                    </div>
+                    {#if summary.tied}
+                        <div><strong>Tied:</strong> {summary.tied}</div>
+                    {/if}
+                    <div>
+                        <strong>Avg. Win Time:</strong>
+                        {summary.averageWinTime === null
+                            ? "--"
+                            : formatWinTime(summary.averageWinTime)}
+                    </div>
+                </section>
+            {/each}
+        </div>
+        <hr />
+        <section aria-label="Placements">
+            <h2>Placements</h2>
+            {#if placements?.length}
+                {#each placements as { chartId, bracketName, result } (chartId)}
+                    <div class="entry">
+                        <a href="#{chartPath}/{chartId}">
+                            <strong>{bracketName}:</strong>
+                            {result}
+                        </a>
+                    </div>
+                {/each}
+            {:else if placements}
+                <p>This driver has not been entered in any charts.</p>
+            {/if}
+        </section>
+        {#each raceGroups as { title, standings, empty } (title)}
+            <hr />
+            <section aria-label={title}>
+                <h2>{title}</h2>
+                <!-- Keyed on `at` too: a card only redraws results on remount. -->
+                {#each standings as standing (`${standing.SK}/${standing.at}`)}
+                    <div class="race">
+                        <RaceStanding standing={standing} />
+                    </div>
+                {:else}
+                    <p>{empty}</p>
+                {/each}
+            </section>
         {/each}
-    {:else}This racer has not yet participated in any complete brackets.{/if}
-
-    <hr />
-    <h6>
-        This feature is currently in BETA and accuracy of the data on this
-        screen should be expected but is not guaranteed. Please report any
-        issues to your local race city official.
-    </h6>
+    {/if}
 </div>
