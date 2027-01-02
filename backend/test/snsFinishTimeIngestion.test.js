@@ -68,17 +68,22 @@ describe("time helpers", () => {
 });
 
 describe("snsApplyPbLogMessage", () => {
-    test("sends the message as SSML through the PA path", async () => {
+    test("escapes bare ampersands while preserving timer SSML", async () => {
         const { service, announce } = build();
 
         await service.snsApplyPbLogMessage(
-            { logMessage: { message: "hi" }, timerConfig: { orgId: ORG_ID } },
+            {
+                logMessage: {
+                    message: 'A & B <break time="200ms"/> C &amp; D &#38; E',
+                },
+                timerConfig: { orgId: ORG_ID },
+            },
             "2026-10-03T12:00:00.000Z"
         );
 
         expect(announce.ttsAndPropagate).toHaveBeenCalledWith(
             ORG_ID,
-            '<speak><prosody volume="+12dB">hi</prosody></speak>'
+            '<speak><prosody volume="+12dB">A &amp; B <break time="200ms"/> C &amp; D &#38; E</prosody></speak>'
         );
     });
 });

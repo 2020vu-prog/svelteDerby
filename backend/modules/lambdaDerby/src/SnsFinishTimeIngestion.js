@@ -17,9 +17,11 @@ class SnsFinishTimeIngestion {
     }
 
     async snsApplyPbLogMessage(snsMessageJson, snsPublishedTimestamp) {
-        const paMessage = AnnounceResults.buildPaSsml(
-            snsMessageJson.logMessage.message
+        const message = String(snsMessageJson.logMessage.message).replace(
+            /&(?!(?:amp|lt|gt|apos|quot|#[0-9]+|#x[0-9a-fA-F]+);)/g,
+            "&amp;"
         );
+        const paMessage = AnnounceResults.buildPaSsml(message);
         const orgId = snsMessageJson.timerConfig.orgId;
         const announceResults = this.newAnnounceResults();
         await announceResults.ttsAndPropagate(orgId, paMessage);
