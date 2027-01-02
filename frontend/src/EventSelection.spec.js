@@ -16,6 +16,8 @@ vi.mock("#src/stores.js", () => ({
     refreshOrgMap: vi.fn(),
     getOrgName: vi.fn((orgIz) => orgIz),
     orgMap: writable({ Test: {} }),
+    roleMap: writable({}),
+    userEmail: writable(""),
 }));
 vi.mock("#src/eventDb.js", () => ({ db: {}, dbReset: vi.fn() }));
 vi.mock("#src/utils.js", () => ({ refreshOrgRoles: vi.fn() }));
