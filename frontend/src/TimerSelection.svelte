@@ -126,14 +126,14 @@
             return activeTimer.sha;
         }
     }
-    function getBgColor(activeTimer) {
+    function getStatusColor(activeTimer) {
         if (activeTimer.disconnectAt) {
-            return "#ed5e62";
+            return "var(--bs-danger)";
         }
         if (activeTimer.connectAt) {
-            return "lightgreen";
+            return "var(--bs-success)";
         }
-        return "lightgrey";
+        return "var(--bs-secondary)";
     }
     function getTimerEmoji(activeTimer) {
         if (activeTimer.emoji) {
@@ -146,6 +146,13 @@
             return "⬆️";
         }
         return "";
+    }
+    function getTimerStatus(activeTimer) {
+        const uptime = getTimerUptime(activeTimer);
+        if (!uptime) return "";
+        return activeTimer.disconnectAt
+            ? `Offline, was connected for ${uptime}`
+            : `Connected for ${uptime}`;
     }
     function getTimerUptime(activeTimer) {
         if (!isProtobuf) {
@@ -160,7 +167,7 @@
         }
         const beginTime = Date.parse(activeTimer.connectAt);
         let upSeconds = Math.floor((endTime - beginTime) / 1000);
-        return `[${secondsToHHMMSS(upSeconds)}]`;
+        return secondsToHHMMSS(upSeconds);
     }
     function getTimerName(activeTimer) {
         if (isProtobuf) {
@@ -203,32 +210,38 @@
 {:else}
     {#each activeTimerList as activeTimer}
         {#if shouldDisplay(currentViewMode, activeTimer)}
-            <Card class="mt-3 border border-info">
-                <CardBody style="background-color:{getBgColor(activeTimer)}">
+            <Card
+                class="mt-2"
+                style="border-left: 0.4rem solid {getStatusColor(activeTimer)}"
+            >
+                <CardBody class="d-flex align-items-center gap-3 py-2">
                     <input
                         type="radio"
+                        class="m-0"
                         checked={timerMatchCheck(activeTimer)}
                         id={getTimerId(activeTimer)}
                         name="activeTimerOption"
                         on:click={() => clickActivateHost(activeTimer)}
                     />
-                    <label
-                        style="display: inline"
-                        for={getTimerId(activeTimer)}
-                    >
+                    <label class="timer-label" for={getTimerId(activeTimer)}>
                         {getTimerName(activeTimer)}
-                        {activeTimer.ipAddress}
-                        {getTimerUptime(activeTimer)}
+                        <span class="d-block text-muted small">
+                            {activeTimer.ipAddress || ""}
+                            {getTimerStatus(activeTimer)}
+                        </span>
                     </label>
-                    <br />
-                    <br />
                 </CardBody>
             </Card>
         {/if}
     {/each}
-    <SpinnerButton onClick={() => (currentViewMode = getInactiveMode())}>
-        View {getInactiveMode(currentViewMode)} Timers
-    </SpinnerButton>
+    {#if activeTimerList.length && !activeTimerList.some( (timer) => shouldDisplay(currentViewMode, timer) )}
+        <p>No active timers.</p>
+    {/if}
+    <div class="mt-3">
+        <SpinnerButton onClick={() => (currentViewMode = getInactiveMode())}>
+            View {getInactiveMode(currentViewMode)} Timers
+        </SpinnerButton>
+    </div>
 
     {#if activeTimerList.length == 0}
         <br />
@@ -236,3 +249,12 @@
         <br />
     {/if}
 {/if}
+
+<style>
+    .timer-label {
+        flex: 1;
+        margin: 0;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+</style>

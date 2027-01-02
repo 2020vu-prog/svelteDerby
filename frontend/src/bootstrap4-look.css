@@ -131,8 +131,7 @@ hr:not([size]) {
 /*
  * Checkboxes and helper text. Bootstrap 4 laid a `.form-check-input` out
  * absolutely inside `.form-check` and left it as the browser's own checkbox, and
- * the app's `input.big[type="checkbox"]` (`transform: scale(2)`) and the
- * `<br />` workarounds in forms such as TimerConfigElapsed rely on that.
+ * the app's `input.big[type="checkbox"]` (`transform: scale(2)`) relies on that.
  * Bootstrap 5 floats a restyled checkbox instead, which re-wraps the text
  * around it.
  */

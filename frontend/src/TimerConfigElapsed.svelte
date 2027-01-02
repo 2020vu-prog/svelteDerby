@@ -17,9 +17,11 @@
     import { onMount } from "svelte";
     import { db } from "#src/eventDb.js";
     import TimerPbHealth from "#src/TimerPbHealth.svelte";
+    import FormCard from "#src/FormCard.svelte";
     import SpinnerButton from "#src/SpinnerButton.svelte";
     import TimerSelection from "#src/TimerSelection.svelte";
-    import { Form, FormGroup, FormText, Input, Label } from "#src/ui/index.js";
+    import { Input } from "#src/ui/index.js";
+    import { TIMER_TYPES } from "#src/timerTypes.js";
     import { Base64 } from "js-base64";
 
     var bar2 = true;
@@ -30,6 +32,7 @@
     const searchParams = new URLSearchParams($querystring);
     const timerName = searchParams.get("timerName");
     const timerId = searchParams.get("timerId");
+    const mode = timerName ? "Update" : "Add";
     var alignmentDisabled = true;
 
     var submitDisabled = false;
@@ -326,222 +329,231 @@
     }
 </script>
 
-<h3>Timer Config Elapsed</h3>
-<br />
-{#if timerName && timerId}
-    <SpinnerButton
-        disabled={alignmentDisabled}
-        onClick={() =>
-            push(`/timerPbAlignment?timerName=${timerName}&timerId=${timerId}`)}
-    >
-        Timer Alignment
-    </SpinnerButton>
-    <TimerPbHealth timerName={timerName} timerId={timerId} />
-{/if}
-<Form>
-    <FormGroup>
-        <Label>
-            Timer Name:
-            <Input
-                disabled={pbForm.timerNameDisabled}
-                type="text"
-                bind:value={pbForm.timerName}
-            />
-        </Label>
-    </FormGroup>
-    <FormGroup>
-        <Label>
-            Timer Sequence:
-            <Input
-                disabled={pbForm.seqDisabled}
-                type="number"
-                bind:value={pbForm.seq}
-            />
-            <FormText color="muted">
-                Sequence is used to indicate position of timer on the track when
-                there are multiple timers. Lower numbers are closer to the
-                starting ramps. Higher numbers are closer to the finish line.
-                Range 100-999.
-            </FormText>
-        </Label>
-    </FormGroup>
+<FormCard title="{mode} Timer">
+    {#if timerName && timerId}
+        <div class="mb-3">
+            <SpinnerButton
+                disabled={alignmentDisabled}
+                onClick={() =>
+                    push(
+                        `/timerPbAlignment?timerName=${timerName}&timerId=${timerId}`
+                    )}
+            >
+                Timer Alignment
+            </SpinnerButton>
+            <TimerPbHealth timerName={timerName} timerId={timerId} />
+        </div>
+    {/if}
+    <form>
+        <div class="fields">
+            <label>
+                Timer Name
+                <Input
+                    disabled={pbForm.timerNameDisabled}
+                    type="text"
+                    bind:value={pbForm.timerName}
+                />
+                <span class="hint">Up to 7 characters.</span>
+            </label>
+            <label>
+                Timer Sequence
+                <Input
+                    disabled={pbForm.seqDisabled}
+                    type="number"
+                    bind:value={pbForm.seq}
+                />
+                <span class="hint"
+                    >100-999. Lower is closer to the starting ramp, higher is
+                    closer to the finish line.</span
+                >
+            </label>
+            <label class="wide">
+                Timer Type
+                <Input type="select" bind:value={pbForm.sensorLogic}>
+                    {#each TIMER_TYPES as { value, label }}
+                        <option value={value}>{label}</option>
+                    {/each}
+                </Input>
+            </label>
+        </div>
 
-    <FormGroup>
-        <Label>
-            Timer Type
-            <Input type="select" bind:value={pbForm.sensorLogic}>
-                <option value={Timer.SensorLogic.LanePhotoEyes}>
-                    PhotoEye
-                </option>
-                <option value={Timer.SensorLogic.RampPhotoEyes}>
-                    Starter 1 PhotoEye
-                </option>
-                <option value={Timer.SensorLogic.OpposedStarterReeds}>
-                    Starter Opposed Switches
-                </option>
-            </Input>
-        </Label>
-    </FormGroup>
-    <FormGroup check>
-        <Label check>
-            Use GPS time
-            <br />
-            <!-- workaround for bootstrap broken layout -->
-            <Input
-                type="checkbox"
-                class="big"
-                bind:checked={pbForm.useGpsTime}
-            />
-            <br />
-            <FormText color="muted">
-                Gps time is required for elapsed times to work. It can be
-                disabled when using a timer without a Gps module, or when the
-                Gps signal won't lock in. When it is disabled, only differential
-                finish times are available.
-            </FormText>
-        </Label>
-    </FormGroup>
-    <FormGroup check>
-        <Label check>
-            Inactive
-            <br />
-            <!-- workaround for bootstrap broken layout -->
-            <Input type="checkbox" class="big" bind:checked={pbForm.deleted} />
-            <br />
-        </Label>
-    </FormGroup>
-    {#if pbForm.sensorLogic == Timer.SensorLogic.LanePhotoEyes}
-        {#if pbForm.timerName == "Finish"}
-            <FormGroup>
-                <Label>
-                    MaxTrackSeconds:
+        <label class="form-option mt-3">
+            <input type="checkbox" bind:checked={pbForm.useGpsTime} />
+            <span>
+                Use GPS time
+                <span class="hint"
+                    >Needed for elapsed times. Turn it off for a timer with no
+                    GPS module, or when GPS won't lock in; you then get only the
+                    time difference at the finish.</span
+                >
+            </span>
+        </label>
+        <label class="form-option mt-2">
+            <input type="checkbox" bind:checked={pbForm.deleted} />
+            <span>
+                Inactive
+                <span class="hint">Marks a timer that isn't in use.</span>
+            </span>
+        </label>
+
+        <h5 class="mt-4">Sensor Settings</h5>
+        <div class="fields sensor">
+            {#if pbForm.sensorLogic == Timer.SensorLogic.LanePhotoEyes}
+                {#if pbForm.timerName == "Finish"}
+                    <label>
+                        Slowest Run (seconds)
+                        <Input
+                            type="number"
+                            bind:value={pbForm.maxTrackSeconds}
+                            placeholder="45"
+                        />
+                        <span class="hint"
+                            >Longest time a car should take to run the track.
+                            Only used for elapsed times.</span
+                        >
+                    </label>
+                {/if}
+                <label>
+                    Clear Time (ms)
                     <Input
                         type="number"
-                        bind:value={pbForm.maxTrackSeconds}
-                        placeholder="45"
+                        bind:value={pbForm.timerConfigLanePhotoEye_clearMS}
+                        placeholder="3000"
                     />
-                    <FormText color="muted">
-                        This field is used to control elapsed time. It can be
-                        ignored when elapsed times are not needed. It is the
-                        amount of time the slowest car is expected to take to
-                        run the track (in seconds).
-                    </FormText>
-                </Label>
-            </FormGroup>
-        {/if}
-        <FormGroup>
-            <Label>
-                ClearMS:
-                <Input
-                    type="number"
-                    bind:value={pbForm.timerConfigLanePhotoEye_clearMS}
-                    placeholder="3000"
-                />
-            </Label>
-        </FormGroup>
-        <FormGroup>
-            <Label>
-                MaxCarLenMS:
-                <Input
-                    type="number"
-                    bind:value={pbForm.timerConfigLanePhotoEye_maxCarLenMS}
-                    placeholder="700"
-                />
-            </Label>
-        </FormGroup>
-        <FormGroup>
-            <Label>
-                MinCarLenMS:
-                <Input
-                    type="number"
-                    bind:value={pbForm.timerConfigLanePhotoEye_minCarLenMS}
-                    placeholder="300"
-                />
-            </Label>
-        </FormGroup>
-        <FormGroup>
-            <Label>
-                Max Perf:
-                <Input
-                    type="number"
-                    bind:value={pbForm.timerConfigLanePhotoEye_maxPerfCount}
-                    placeholder="1"
-                />
-            </Label>
-        </FormGroup>
+                    <span class="hint"
+                        >How long a lane must be clear before the next car
+                        counts.</span
+                    >
+                </label>
+                <label>
+                    Longest Car (ms)
+                    <Input
+                        type="number"
+                        bind:value={pbForm.timerConfigLanePhotoEye_maxCarLenMS}
+                        placeholder="700"
+                    />
+                    <span class="hint"
+                        >Most time a car may take to pass the sensor.</span
+                    >
+                </label>
+                <label>
+                    Shortest Car (ms)
+                    <Input
+                        type="number"
+                        bind:value={pbForm.timerConfigLanePhotoEye_minCarLenMS}
+                        placeholder="300"
+                    />
+                    <span class="hint"
+                        >Anything that passes faster is ignored.</span
+                    >
+                </label>
+                <label>
+                    Max Perfs
+                    <Input
+                        type="number"
+                        bind:value={pbForm.timerConfigLanePhotoEye_maxPerfCount}
+                        placeholder="1"
+                    />
+                    <span class="hint"
+                        >Times the sensor may clear and block again while one
+                        car passes.</span
+                    >
+                </label>
+            {:else if pbForm.sensorLogic == Timer.SensorLogic.OpposedStarterReeds}
+                <label>
+                    Lane 1 With Paddles Up
+                    <Input
+                        type="select"
+                        bind:value={
+                            pbForm.timerConfigOpposedStarter_paddlesUp_0_pinState
+                        }
+                    >
+                        <option value={Timer.PinState.BLOCKED}>Blocked</option>
+                        <option value={Timer.PinState.CLEAR}>Clear</option>
+                    </Input>
+                </label>
+                <label>
+                    Lane 2 With Paddles Up
+                    <Input
+                        type="select"
+                        disabled
+                        bind:value={
+                            pbForm.timerConfigOpposedStarter_paddlesUp_1_pinState
+                        }
+                    >
+                        <option value={Timer.PinState.BLOCKED}>Blocked</option>
+                        <option value={Timer.PinState.CLEAR}>Clear</option>
+                    </Input>
+                    <span class="hint">Always the opposite of lane 1.</span>
+                </label>
+                <label>
+                    Max Transition (ms)
+                    <Input
+                        type="number"
+                        bind:value={
+                            pbForm.timerConfigOpposedStarter_maxTransitionMS
+                        }
+                        placeholder="50"
+                    />
+                </label>
+            {:else if pbForm.sensorLogic == Timer.SensorLogic.RampPhotoEyes}
+                <label>
+                    Lane 1 With Paddles Down
+                    <Input
+                        type="select"
+                        bind:value={
+                            pbForm.timerConfigLanePhotoEye_paddlesDropped_pinState
+                        }
+                    >
+                        <option value={Timer.PinState.BLOCKED}>Blocked</option>
+                        <option value={Timer.PinState.CLEAR}>Clear</option>
+                    </Input>
+                </label>
+            {/if}
+        </div>
 
-        <br />
-    {:else if pbForm.sensorLogic == Timer.SensorLogic.OpposedStarterReeds}
-        <FormGroup>
-            <Label>
-                Paddles Up Lane1:
-                <Input
-                    type="select"
-                    bind:value={
-                        pbForm.timerConfigOpposedStarter_paddlesUp_0_pinState
-                    }
-                >
-                    <option value={Timer.PinState.BLOCKED}>Blocked</option>
-                    <option value={Timer.PinState.CLEAR}>Clear</option>
-                </Input>
-            </Label>
-        </FormGroup>
-        <FormGroup>
-            <Label>
-                Paddles Up Lane2:
-                <Input
-                    type="select"
-                    disabled
-                    bind:value={
-                        pbForm.timerConfigOpposedStarter_paddlesUp_1_pinState
-                    }
-                >
-                    <option value={Timer.PinState.BLOCKED}>Blocked</option>
-                    <option value={Timer.PinState.CLEAR}>Clear</option>
-                </Input>
-            </Label>
-        </FormGroup>
-        <FormGroup>
-            <Label>
-                MaxTransitionMS:
-                <Input
-                    type="number"
-                    bind:value={
-                        pbForm.timerConfigOpposedStarter_maxTransitionMS
-                    }
-                    placeholder="50"
-                />
-            </Label>
-        </FormGroup>
-    {:else if pbForm.sensorLogic == Timer.SensorLogic.RampPhotoEyes}
-        <FormGroup>
-            <Label>
-                Lane1 Sensor When paddles Down:
-                <Input
-                    type="select"
-                    bind:value={
-                        pbForm.timerConfigLanePhotoEye_paddlesDropped_pinState
-                    }
-                >
-                    <option value={Timer.PinState.BLOCKED}>Blocked</option>
-                    <option value={Timer.PinState.CLEAR}>Clear</option>
-                </Input>
-            </Label>
-        </FormGroup>
-    {/if}
-    <TimerSelection
-        isProtobuf="true"
-        onTimerSelected={handleTimerSelection}
-        activeTimerKey={pbForm.timerMqttClientId}
-    />
+        <div class="mt-4">
+            <TimerSelection
+                isProtobuf="true"
+                onTimerSelected={handleTimerSelection}
+                activeTimerKey={pbForm.timerMqttClientId}
+            />
+        </div>
 
-    <SpinnerButton
-        disabled={submitDisabled}
-        onClick={handleSubmit}
-        spinning={submitSpinning}
-    >
-        Update
-    </SpinnerButton>
-</Form>
-<br />
-<br />
+        <div class="form-submit mt-3">
+            <SpinnerButton
+                disabled={submitDisabled}
+                onClick={handleSubmit}
+                spinning={submitSpinning}
+            >
+                {mode}
+            </SpinnerButton>
+        </div>
+    </form>
+</FormCard>
+
+<style>
+    .fields {
+        display: grid;
+        gap: 1rem;
+        grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    }
+    .fields.sensor {
+        grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+    }
+    .fields .wide {
+        grid-column: 1 / -1;
+    }
+    .fields label {
+        margin: 0;
+    }
+    .fields :global(select) {
+        margin: 0.25rem 0 0;
+    }
+    .hint {
+        color: #6c757d;
+        display: block;
+        font-size: 0.875em;
+        margin-top: 0.25rem;
+    }
+</style>
