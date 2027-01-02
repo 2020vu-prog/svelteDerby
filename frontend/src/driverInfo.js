@@ -108,7 +108,7 @@ const isUncontested = (slot) =>
  * Whether the driver still has this heat to finish. A decided heat moves both
  * cars on to their next position, so an undecided one means they are still in.
  */
-function isAwaitingHeat(bp, standing, carNumber) {
+export function isAwaitingHeat(bp, standing, carNumber) {
     // Knocked-out cars are stored under an empty heat number (`chartId:`).
     if (!/^\d/.test(bp.SK.split(":")[1] || "")) return false;
     // A forfeit stays with the car as it moves on, so it never races again.

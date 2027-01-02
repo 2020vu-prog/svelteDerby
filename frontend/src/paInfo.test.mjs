@@ -75,14 +75,35 @@ test("finds the sole car regardless of which lane it's in", () => {
     assert.equal(getSoloCarNumber(undefined), undefined);
 });
 
-test("matches RaceStanding overall and phase winner statuses", () => {
+test("emphasizes phase A until phase B has run", () => {
     const standing = {
+        phase1Results: [0, 1],
+        isWinner: (lane, phase) => lane === 1 && phase === 1,
+        getWinTime: () => 90,
+    };
+
+    assert.deepEqual(getCompletedRaceStatuses(standing, 1, formatWinTime), [
+        { label: "A: 90 ms", latest: true },
+    ]);
+    assert.deepEqual(
+        getCompletedRaceStatuses(
+            { ...standing, phase2Results: [1, 0] },
+            1,
+            formatWinTime
+        ),
+        [{ label: "A: 90 ms", latest: false }]
+    );
+});
+
+test("emphasizes the overall and phase B winner after phase B", () => {
+    const standing = {
+        phase2Results: [0, 1],
         isWinner: (lane, phase) => lane === 2 && (phase === 0 || phase === 2),
         getWinTime: (_lane, phase) => (phase === 0 ? 40 : 90),
     };
 
     assert.deepEqual(getCompletedRaceStatuses(standing, 2, formatWinTime), [
-        { label: "Overall: 40 ms", winner: true },
-        { label: "B: 90 ms", winner: false },
+        { label: "Overall: 40 ms", latest: true },
+        { label: "B: 90 ms", latest: true },
     ]);
 });

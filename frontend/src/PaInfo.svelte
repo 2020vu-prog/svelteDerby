@@ -1,15 +1,26 @@
 <script>
+    import log from "loglevel";
+    import { db } from "#src/eventDb.js";
+    import { getDriverStats } from "#src/driverInfo.js";
+    import { getEventStats } from "#src/eventStats.js";
     import {
+        doRefreshBlocks,
         driverMap,
         nextOnBlockKey,
         racePhaseMap,
         standingsMap,
     } from "#src/stores.js";
     import PlacementBadge from "#src/PlacementBadge.svelte";
+    import PaInfoBracket from "#src/PaInfoBracket.svelte";
     import PaInfoDriverCard from "#src/PaInfoDriverCard.svelte";
+    import {
+        getBracketSummaries,
+        getRaceOutcomes,
+    } from "#src/paInfoBrackets.js";
     import {
         formatWinTime,
         fmtChartPosition,
+        getChartJson,
         getPlaceLabels,
         getRaceTypeEmoji,
         hhmmssFmt,
@@ -46,6 +57,72 @@
             completedRaceLabel = label;
             completedRacePlaces = places;
         }
+    }
+
+    // Charts live only in Dexie. HotLoad writes them there before it bumps
+    // doRefreshBlocks, so each bump is the cue to read them again.
+    let charts;
+    let latestLoad = 0;
+    $: loadCharts($doRefreshBlocks);
+    async function loadCharts() {
+        const thisLoad = ++latestLoad;
+        try {
+            const [brackets, positions] = await Promise.all([
+                db.BracketMetaData.toArray(),
+                db.BracketPos.toArray(),
+            ]);
+            const progress = Object.fromEntries(
+                await Promise.all(
+                    brackets
+                        .filter((bracket) => !bracket.del && bracket.jsonPath)
+                        .map(async (bracket) => [
+                            bracket.SK,
+                            (await getChartJson(bracket))?.progress,
+                        ])
+                )
+            );
+            if (thisLoad === latestLoad) {
+                charts = { brackets, positions, progress };
+            }
+        } catch (err) {
+            log.error("PaInfo: unable to load charts", err);
+        }
+    }
+
+    $: currentChartId = (nextRace || completedRace)?.bracketPos?.split(":")[0];
+    $: bracketSummaries = getBracketSummaries(
+        charts,
+        $standingsMap,
+        currentChartId
+    );
+    $: eventStats = getEventStats({
+        driverMap: $driverMap,
+        standingsMap: $standingsMap,
+        racePhaseMap: $racePhaseMap,
+        charts: charts?.brackets || [],
+    });
+    $: eventFigures = [
+        { label: "Drivers", value: eventStats.drivers },
+        { label: "Have raced", value: eventStats.driversRaced },
+        { label: "Heats finished", value: eventStats.racesCompleted },
+        { label: "Heats pending", value: eventStats.racesPending },
+    ];
+    $: laneFigures = getLaneFigures(eventStats.lanes);
+
+    function getLaneFigures({ lane1, lane2, ties, overallMs }) {
+        if (overallMs === null) return []; // no phases to compare yet
+        const forLane = (label, { wins, averageMs }) => ({
+            label,
+            value: wins,
+            detail: wins ? `by ${formatWinTime(averageMs)} on average` : "",
+        });
+        const ahead = `Lane ${overallMs > 0 ? 1 : 2} by ${formatWinTime(Math.abs(overallMs))}`;
+        return [
+            forLane("Lane 1", lane1),
+            forLane("Lane 2", lane2),
+            ...(ties ? [{ label: "Ties", value: ties }] : []),
+            { label: "Average phase", value: overallMs ? ahead : "Even" },
+        ];
     }
 
     function getNextRaceBackground(race) {
@@ -99,6 +176,16 @@
                         lane={lane}
                         carNumber={getCarNumber(nextRace, lane)}
                         participant={participantFor(nextRace, lane)}
+                        stats={getDriverStats(
+                            $standingsMap,
+                            getCarNumber(nextRace, lane)
+                        )}
+                        outcomes={getRaceOutcomes(
+                            nextRace,
+                            getCarNumber(nextRace, lane),
+                            charts,
+                            $driverMap
+                        )}
                         isWinner={Boolean(nextRace.isWinner?.(lane, true))}
                         statuses={getNextOnBlocksStatuses(
                             nextRace,
@@ -141,6 +228,16 @@
                         carNumber={getCarNumber(completedRace, lane)}
                         place={completedRacePlaces.cars[lane - 1]}
                         participant={participantFor(completedRace, lane)}
+                        stats={getDriverStats(
+                            $standingsMap,
+                            getCarNumber(completedRace, lane)
+                        )}
+                        outcomes={getRaceOutcomes(
+                            completedRace,
+                            getCarNumber(completedRace, lane),
+                            charts,
+                            $driverMap
+                        )}
                         isWinner={Boolean(completedRace.isWinner?.(lane, 0))}
                         statuses={getCompletedRaceStatuses(
                             completedRace,
@@ -154,6 +251,45 @@
             <div class="empty-state">No completed races.</div>
         {/if}
     </section>
+
+    {#if bracketSummaries.length}
+        <section class="info-section" aria-labelledby="brackets-heading">
+            <h2 id="brackets-heading">Brackets</h2>
+            {#each bracketSummaries as bracket (bracket.chartId)}
+                <PaInfoBracket
+                    bracket={bracket}
+                    open={bracket.chartId === currentChartId}
+                />
+            {/each}
+        </section>
+    {/if}
+
+    <section class="info-section" aria-labelledby="event-heading">
+        <h2 id="event-heading">Event so far</h2>
+        <dl class="event-figures">
+            {#each eventFigures as { label, value } (label)}
+                <div>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                </div>
+            {/each}
+        </dl>
+    </section>
+
+    {#if laneFigures.length}
+        <section class="info-section" aria-labelledby="lanes-heading">
+            <h2 id="lanes-heading">Phase wins by lane</h2>
+            <dl class="event-figures">
+                {#each laneFigures as { label, value, detail } (label)}
+                    <div>
+                        <dt>{label}</dt>
+                        {#if detail}<dd class="detail">{detail}</dd>{/if}
+                        <dd>{value}</dd>
+                    </div>
+                {/each}
+            </dl>
+        </section>
+    {/if}
 </section>
 
 <style>
@@ -164,12 +300,53 @@
     }
 
     h1 {
-        font-size: 1.75rem;
-        margin: 0 0 1rem;
+        font-size: 1.35rem;
+        margin: 0 0 0.5rem;
     }
 
-    .race-section + .race-section {
-        margin-top: 1.5rem;
+    .race-section + .race-section,
+    .info-section {
+        margin-top: 1rem;
+    }
+
+    h2 {
+        font-size: 1.35rem;
+        margin: 0 0 0.5rem;
+    }
+
+    .event-figures {
+        display: grid;
+        gap: 0.5rem;
+        grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+        margin: 0;
+    }
+
+    .event-figures > div {
+        background: white;
+        border: 1px solid #ced4da;
+        border-radius: 0.4rem;
+        color: #212529;
+        display: flex;
+        flex-direction: column-reverse;
+        padding: 0.5rem 0.75rem;
+        text-align: center;
+    }
+
+    .event-figures dt {
+        color: #555;
+        font-weight: 400;
+    }
+
+    .event-figures dd {
+        font-size: 1.75rem;
+        font-weight: 800;
+        line-height: 1.2;
+        margin: 0;
+    }
+
+    .event-figures dd.detail {
+        font-size: 1rem;
+        font-weight: 400;
     }
 
     .race-header {
@@ -178,8 +355,7 @@
         color: white;
         display: flex;
         justify-content: space-between;
-        min-height: 4.25rem;
-        padding: 0.65rem 1rem;
+        padding: 0.5rem 1rem;
     }
 
     .race-header h2 {
@@ -205,9 +381,9 @@
     .lane-grid {
         background: #e9ecef;
         display: grid;
-        gap: 1rem;
+        gap: 0.75rem;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        padding: 1rem;
+        padding: 0.75rem;
     }
 
     .empty-state {

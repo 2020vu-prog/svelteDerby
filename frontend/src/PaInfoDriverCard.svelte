@@ -1,5 +1,7 @@
 <script>
     import PlacementBadge from "#src/PlacementBadge.svelte";
+    import { formatRecord } from "#src/paInfo.js";
+    import { formatWinTime } from "#src/utils.js";
 
     export let lane;
     export let carNumber;
@@ -7,6 +9,8 @@
     export let statuses = [];
     export let isWinner = false;
     export let place = "";
+    export let stats = undefined; // from getDriverStats
+    export let outcomes = []; // from getRaceOutcomes
 
     $: displayNumber = carNumber ?? "";
     $: displayName = participant?.name || "";
@@ -14,6 +18,20 @@
         participant?.phoneticName || participant?.pName || "";
     $: displaySponsor = participant?.spon || "";
     $: displayNotes = participant?.notes || "";
+    $: averageWinTime = stats?.heats.averageWinTime;
+    $: records = displayNumber
+        ? [
+              {
+                  label: "Heats",
+                  text: formatRecord(stats?.heats || {}) || "None finished yet",
+              },
+              { label: "Phases", text: formatRecord(stats?.phases || {}) },
+              {
+                  label: "Average heat win",
+                  text: averageWinTime ? formatWinTime(averageWinTime) : "",
+              },
+          ].filter(({ text }) => text)
+        : [];
     $: ariaLabel = displayNumber
         ? `Lane ${lane}: car ${displayNumber}`
         : `Lane ${lane}`;
@@ -36,6 +54,12 @@
             <span class="driver-name">{displayName}</span>
         {/if}
     </div>
+    {#if displayPhoneticName}
+        <div class="phonetic-name">
+            <span class="field-label">Say:</span>
+            {displayPhoneticName}
+        </div>
+    {/if}
     {#if displaySponsor}
         <div class="sponsor">{displaySponsor}</div>
     {/if}
@@ -46,17 +70,31 @@
         <div class="statuses" aria-label="Race status">
             <PlacementBadge class="pa-place" label={place} />
             {#each statuses as status}
-                <span class:winner={status.winner} class="status-badge">
+                <span
+                    class:winner={status.winner}
+                    class:latest={status.latest}
+                    class="status-badge"
+                >
                     {status.label}
                 </span>
             {/each}
         </div>
     {/if}
-    {#if displayPhoneticName}
-        <div class="phonetic-name">
-            <span class="field-label">Pronunciation:</span>
-            {displayPhoneticName}
-        </div>
+    {#if outcomes.length}
+        <dl class="facts outcomes" aria-label="What happens next">
+            {#each outcomes as { label, text } (label)}
+                <dt>{label}</dt>
+                <dd>{text}</dd>
+            {/each}
+        </dl>
+    {/if}
+    {#if records.length}
+        <dl class="facts" aria-label="Results at this event">
+            {#each records as { label, text } (label)}
+                <dt>{label}</dt>
+                <dd>{text}</dd>
+            {/each}
+        </dl>
     {/if}
 </article>
 
@@ -67,8 +105,8 @@
         border-radius: 0.4rem;
         display: flex;
         flex-direction: column;
-        min-height: 13rem;
-        padding: 1rem;
+        color: #212529;
+        padding: 0.75rem 1rem;
     }
 
     .lane-label {
@@ -99,19 +137,20 @@
     .driver-name {
         font-size: clamp(1.25rem, 3vw, 2rem);
         font-weight: 700;
+        line-height: 1.15;
         overflow-wrap: anywhere;
     }
 
     .sponsor {
-        font-size: 1.1rem;
+        font-size: 1.25rem;
         font-weight: 700;
-        margin-top: 0.75rem;
+        margin-top: 0.5rem;
     }
 
     .phonetic-name {
-        color: #444;
+        font-size: 1.35rem;
         font-style: italic;
-        margin-top: 0.5rem;
+        margin-top: 0.25rem;
         overflow-wrap: anywhere;
     }
 
@@ -122,11 +161,34 @@
     }
 
     .notes {
-        color: #444;
-        flex: 1;
+        font-size: 1.15rem;
         margin-top: 0.5rem;
         overflow-wrap: anywhere;
         white-space: pre-wrap;
+    }
+
+    .facts {
+        border-top: 1px solid #dee2e6;
+        display: grid;
+        font-size: 1.1rem;
+        gap: 0.15rem 0.75rem;
+        grid-template-columns: max-content minmax(0, 1fr);
+        margin: 0.75rem 0 0;
+        padding-top: 0.5rem;
+    }
+
+    .facts dt {
+        color: #555;
+        font-weight: 700;
+    }
+
+    .facts dd {
+        margin: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .outcomes dd {
+        font-weight: 700;
     }
 
     .statuses {
@@ -153,5 +215,11 @@
 
     .status-badge.winner {
         background: #28a745;
+    }
+
+    /* Matches PlacementBadge. */
+    .status-badge.latest {
+        background: gold;
+        color: #212529;
     }
 </style>
