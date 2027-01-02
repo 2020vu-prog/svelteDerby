@@ -197,13 +197,18 @@ class AnnounceResults {
     }
     async ttsAndPropagate(orgId, paMessage, mediaPrefix) {
         log.debug(`paMessage: ${orgId} ssml:`, paMessage);
+        const boostedSsml = paMessage.replace(
+            /^(\s*<speak\b[^>]*>)([\s\S]*)(<\/speak>\s*)$/,
+            '$1<prosody volume="+12dB">$2</prosody>$3'
+        );
         const mp3ObjectPath = await this.submitToPolly(
-            paMessage,
+            boostedSsml,
             orgId,
             mediaPrefix
         );
         log.debug("mp3ObjectPath:", mp3ObjectPath);
         await this.propagateIotGeneric(orgId, mp3ObjectPath);
+        return mp3ObjectPath;
     }
     async formatAndSubmitCallToRace(tgtRs) {
         log.debug("formatAndSubmitCallToRace rs: ", tgtRs);

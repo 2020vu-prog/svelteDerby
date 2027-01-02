@@ -20,17 +20,7 @@ class SnsFinishTimeIngestion {
         const paMessage = `<speak>${snsMessageJson.logMessage.message}</speak>`;
         const orgId = snsMessageJson.timerConfig.orgId;
         const announceResults = this.newAnnounceResults();
-        const mp3ObjectPath = await announceResults.submitToPolly(
-            paMessage,
-            orgId
-        );
-
-        log.debug(
-            "snsApplyPbLogMessage: " + paMessage + " gave: ",
-            mp3ObjectPath
-        );
-
-        await announceResults.propagateIotGeneric(orgId, mp3ObjectPath);
+        await announceResults.ttsAndPropagate(orgId, paMessage);
     }
     async snsApplyPbTimerHandler(snsMessageJson, snsPublishedTimestamp) {
         log.debug(

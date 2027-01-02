@@ -435,13 +435,12 @@ const routeMap = {
             */
 
             const announceResults = newAnnounceResults();
-            const mp3ObjectPath = await announceResults.submitToPolly(
-                paMessage,
-                orgId
+            const mp3ObjectPath = await announceResults.ttsAndPropagate(
+                orgId,
+                paMessage
             );
             log.debug("announceTask: " + paMessage + " gave: ", mp3ObjectPath);
             log.debug("initiateAnnouncement:", mp3ObjectPath);
-            await announceResults.propagateIotGeneric(orgId, mp3ObjectPath);
             return buildResponse({ announced: mp3ObjectPath });
         },
     },

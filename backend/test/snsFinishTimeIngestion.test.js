@@ -24,8 +24,7 @@ afterEach(() => {
 
 function build({ blocks = [nextOnBlocks()] } = {}) {
     const announce = {
-        submitToPolly: jest.fn(async () => "mp3/path"),
-        propagateIotGeneric: jest.fn(async () => {}),
+        ttsAndPropagate: jest.fn(async () => "mp3/path"),
     };
     const ddbUtils = {
         ddbQueryRpNextOnBlocks: jest.fn(async () => blocks),
@@ -69,7 +68,7 @@ describe("time helpers", () => {
 });
 
 describe("snsApplyPbLogMessage", () => {
-    test("announces the message as ssml and pushes the audio to the org", async () => {
+    test("sends the message as SSML through the PA path", async () => {
         const { service, announce } = build();
 
         await service.snsApplyPbLogMessage(
@@ -77,13 +76,9 @@ describe("snsApplyPbLogMessage", () => {
             "2026-10-03T12:00:00.000Z"
         );
 
-        expect(announce.submitToPolly).toHaveBeenCalledWith(
-            "<speak>hi</speak>",
-            ORG_ID
-        );
-        expect(announce.propagateIotGeneric).toHaveBeenCalledWith(
+        expect(announce.ttsAndPropagate).toHaveBeenCalledWith(
             ORG_ID,
-            "mp3/path"
+            "<speak>hi</speak>"
         );
     });
 });
