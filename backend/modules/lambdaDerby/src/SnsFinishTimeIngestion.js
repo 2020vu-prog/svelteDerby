@@ -1,6 +1,6 @@
 "use strict";
 const log = require("loglevel");
-const { buildPaSsml } = require("./paSsml.js");
+const AnnounceResults = require("./AnnounceResults.js");
 const EntityFactory = require("./shared/EntityFactory.js");
 
 class SnsFinishTimeIngestion {
@@ -17,7 +17,9 @@ class SnsFinishTimeIngestion {
     }
 
     async snsApplyPbLogMessage(snsMessageJson, snsPublishedTimestamp) {
-        const paMessage = buildPaSsml(snsMessageJson.logMessage.message);
+        const paMessage = AnnounceResults.buildPaSsml(
+            snsMessageJson.logMessage.message
+        );
         const orgId = snsMessageJson.timerConfig.orgId;
         const announceResults = this.newAnnounceResults();
         await announceResults.ttsAndPropagate(orgId, paMessage);

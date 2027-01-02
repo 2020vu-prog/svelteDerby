@@ -17,7 +17,6 @@ const jwtVerifier = CognitoJwtVerifier.create({
 
 const log = require("loglevel");
 
-const { buildPaSsml } = require("./paSsml.js");
 const EntityFactory = require("./shared/EntityFactory.js");
 const { hasPermission } = require("./shared/PermissionLookup.js");
 const ApiRouter = require("./ApiRouter.js");
@@ -427,7 +426,7 @@ const routeMap = {
         permission: RoutePermission.CAN_INITIATE_ANNOUNCEMENT,
         h: async (event) => {
             var json = JSON.parse(event.body);
-            const paMessage = buildPaSsml(
+            const paMessage = AnnounceResults.buildPaSsml(
                 EntityFactory.escapeXml(json.paMessage)
             );
             var orgId = json.orgId;

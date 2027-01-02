@@ -1,7 +1,6 @@
 const crypto = require("crypto");
 const EntityFactory = require("./shared/EntityFactory.js");
 const log = require("loglevel");
-const { buildPaSsml } = require("./paSsml.js");
 const {
     IoTDataPlaneClient,
     PublishCommand: IotPublishCommand,
@@ -26,6 +25,10 @@ class AnnounceResults {
     iotdata;
     ddbUtils = null;
     namesByCarNumber = {};
+
+    static buildPaSsml(body) {
+        return `<speak><prosody volume="+12dB">${body}</prosody></speak>`;
+    }
 
     constructor(ddbUtils, clients = {}) {
         this.ddbUtils = ddbUtils;
@@ -286,7 +289,7 @@ class AnnounceResults {
         );
 
         rc += `Call to race for ${spokenCarAndDriver1}.<p/>  Call to Race for ${spokenCarAndDriver2}.`;
-        const ssml = buildPaSsml(rc);
+        const ssml = AnnounceResults.buildPaSsml(rc);
         log.debug("callToRace ANNOUNCEMENT ssml: ", ssml);
         return ssml;
     }
@@ -310,7 +313,10 @@ class AnnounceResults {
             rc += ` In lane 2, is ${spokenCarAndDriver}.`;
         }
 
-        const ssml = buildPaSsml(rc).replace(new RegExp("  *", "g"), " ");
+        const ssml = AnnounceResults.buildPaSsml(rc).replace(
+            new RegExp("  *", "g"),
+            " "
+        );
 
         log.debug("NOB ANNOUNCEMENT RESULT ssml: ", ssml);
         return ssml;
@@ -365,7 +371,7 @@ class AnnounceResults {
             rc += overallMsg;
         }
 
-        const ssml = buildPaSsml(rc);
+        const ssml = AnnounceResults.buildPaSsml(rc);
         log.debug("ANNOUNCEMENT RESULT ssml: ", ssml);
         return ssml;
     }
