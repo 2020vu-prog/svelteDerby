@@ -63,7 +63,7 @@
             <RaceStanding standing={entity} source="EventHistory" />
         {/if}
         {#if entity.PK.endsWith(":Bp")}
-            <HistoryBracketPos index={i} bp={entity} />
+            <HistoryBracketPos bp={entity} />
         {/if}
     {/each}
 </div>
