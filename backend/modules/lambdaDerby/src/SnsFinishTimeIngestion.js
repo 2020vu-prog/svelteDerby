@@ -1,6 +1,6 @@
 "use strict";
 const log = require("loglevel");
-const { buildPaSsml } = require("./shared/paSsml.js");
+const { buildPaSsml } = require("./paSsml.js");
 const EntityFactory = require("./shared/EntityFactory.js");
 
 class SnsFinishTimeIngestion {

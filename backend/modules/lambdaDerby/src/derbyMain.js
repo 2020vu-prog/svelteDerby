@@ -17,7 +17,7 @@ const jwtVerifier = CognitoJwtVerifier.create({
 
 const log = require("loglevel");
 
-const { buildPaSsml } = require("./shared/paSsml.js");
+const { buildPaSsml } = require("./paSsml.js");
 const EntityFactory = require("./shared/EntityFactory.js");
 const { hasPermission } = require("./shared/PermissionLookup.js");
 const ApiRouter = require("./ApiRouter.js");
