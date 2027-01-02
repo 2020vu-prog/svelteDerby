@@ -140,3 +140,30 @@ describe("driver CSV upload", () => {
         expect(get(axios).post).not.toHaveBeenCalled();
     });
 });
+
+it("sends pronunciation preview fields without SSML", async () => {
+    get(axios).post.mockRejectedValueOnce(new Error("Preview unavailable"));
+    const view = render(DriverAdd, { params: {} });
+
+    await fireEvent.input(view.getByLabelText("Driver Name:"), {
+        target: { value: "A & B" },
+    });
+    await fireEvent.change(view.getByLabelText("Phonetic Name Type:"), {
+        target: { value: "X-SAMPA" },
+    });
+    await fireEvent.input(
+        view.getByPlaceholderText("Phonetic name (X-SAMPA)"),
+        {
+            target: { value: 'a"b' },
+        }
+    );
+    await fireEvent.click(view.getByRole("button", { name: "Speak" }));
+
+    expect(get(axios).post).toHaveBeenCalledWith("/api/requestTts", {
+        orgId: "event1",
+        orgIz: "Test Org",
+        name: "A & B",
+        pName: 'a"b',
+        pType: "X-SAMPA",
+    });
+});

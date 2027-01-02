@@ -170,6 +170,21 @@ test("AnnounceResults buffers the v3 Polly audio stream before S3 upload", async
 
     expect(transformToByteArray).toHaveBeenCalledTimes(1);
     expect(s3.send.mock.calls[0][0].input.Body).toEqual(Buffer.from("audio"));
+    expect(polly.send.mock.calls[0][0].input.Text).toBe("<speak>Test</speak>");
+
+    const publish = jest
+        .spyOn(announce, "propagateIotGeneric")
+        .mockResolvedValue();
+    const path = await announce.ttsAndPropagate(
+        "event",
+        '<speak><prosody volume="+6dB">Test <break time="200ms"/> announcement</prosody></speak>'
+    );
+
+    expect(polly.send.mock.calls[1][0].input.Text).toBe(
+        '<speak><prosody volume="+6dB">Test <break time="200ms"/> announcement</prosody></speak>'
+    );
+    expect(publish).toHaveBeenCalledWith("event", path);
+    expect(path).toBe(s3.send.mock.calls[1][0].input.Key);
 });
 
 test("AnnounceResults does not upload when Polly returns no audio stream", async () => {

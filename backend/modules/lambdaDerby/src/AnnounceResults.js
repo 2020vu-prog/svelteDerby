@@ -26,6 +26,10 @@ class AnnounceResults {
     ddbUtils = null;
     namesByCarNumber = {};
 
+    static buildPaSsml(body) {
+        return `<speak><prosody volume="+6dB">${body}</prosody></speak>`;
+    }
+
     constructor(ddbUtils, clients = {}) {
         this.ddbUtils = ddbUtils;
         this.sns = clients.sns || new SNSClient();
@@ -204,6 +208,7 @@ class AnnounceResults {
         );
         log.debug("mp3ObjectPath:", mp3ObjectPath);
         await this.propagateIotGeneric(orgId, mp3ObjectPath);
+        return mp3ObjectPath;
     }
     async formatAndSubmitCallToRace(tgtRs) {
         log.debug("formatAndSubmitCallToRace rs: ", tgtRs);
@@ -284,7 +289,7 @@ class AnnounceResults {
         );
 
         rc += `Call to race for ${spokenCarAndDriver1}.<p/>  Call to Race for ${spokenCarAndDriver2}.`;
-        const ssml = `<speak>${rc}</speak>`;
+        const ssml = AnnounceResults.buildPaSsml(rc);
         log.debug("callToRace ANNOUNCEMENT ssml: ", ssml);
         return ssml;
     }
@@ -308,7 +313,7 @@ class AnnounceResults {
             rc += ` In lane 2, is ${spokenCarAndDriver}.`;
         }
 
-        const ssml = `<speak>${rc}</speak>`.replace(
+        const ssml = AnnounceResults.buildPaSsml(rc).replace(
             new RegExp("  *", "g"),
             " "
         );
@@ -366,7 +371,7 @@ class AnnounceResults {
             rc += overallMsg;
         }
 
-        const ssml = `<speak>${rc}</speak>`;
+        const ssml = AnnounceResults.buildPaSsml(rc);
         log.debug("ANNOUNCEMENT RESULT ssml: ", ssml);
         return ssml;
     }

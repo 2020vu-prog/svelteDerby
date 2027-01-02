@@ -15,7 +15,7 @@
         const req = {
             orgId: $raceConfig.orgId,
             orgIz: $raceConfig.orgIz,
-            paMessage: `<speak>${announceText}</speak>`,
+            paMessage: announceText,
         };
 
         const endpoint = "/initiateAnnouncement";
@@ -31,7 +31,10 @@
             });
             announceText = "";
         } catch (e) {
-            //interceptor handles messaging
+            const message = e.response?.data?.error;
+            if (typeof message === "string") {
+                pushMessage({ text: message, type: "error" });
+            }
             log.debug("axios err:", e);
         }
     }

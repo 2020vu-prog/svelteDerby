@@ -1,5 +1,6 @@
 "use strict";
 const log = require("loglevel");
+const AnnounceResults = require("./AnnounceResults.js");
 const EntityFactory = require("./shared/EntityFactory.js");
 
 class SnsFinishTimeIngestion {
@@ -16,21 +17,14 @@ class SnsFinishTimeIngestion {
     }
 
     async snsApplyPbLogMessage(snsMessageJson, snsPublishedTimestamp) {
-        // add ssml markup.  (svelte does this for manual announcements.)
-        const paMessage = `<speak>${snsMessageJson.logMessage.message}</speak>`;
+        const message = String(snsMessageJson.logMessage.message).replace(
+            /&(?!(?:amp|lt|gt|apos|quot|#[0-9]+|#x[0-9a-fA-F]+);)/g,
+            "&amp;"
+        );
+        const paMessage = AnnounceResults.buildPaSsml(message);
         const orgId = snsMessageJson.timerConfig.orgId;
         const announceResults = this.newAnnounceResults();
-        const mp3ObjectPath = await announceResults.submitToPolly(
-            paMessage,
-            orgId
-        );
-
-        log.debug(
-            "snsApplyPbLogMessage: " + paMessage + " gave: ",
-            mp3ObjectPath
-        );
-
-        await announceResults.propagateIotGeneric(orgId, mp3ObjectPath);
+        await announceResults.ttsAndPropagate(orgId, paMessage);
     }
     async snsApplyPbTimerHandler(snsMessageJson, snsPublishedTimestamp) {
         log.debug(

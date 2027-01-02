@@ -24,8 +24,7 @@ afterEach(() => {
 
 function build({ blocks = [nextOnBlocks()] } = {}) {
     const announce = {
-        submitToPolly: jest.fn(async () => "mp3/path"),
-        propagateIotGeneric: jest.fn(async () => {}),
+        ttsAndPropagate: jest.fn(async () => "mp3/path"),
     };
     const ddbUtils = {
         ddbQueryRpNextOnBlocks: jest.fn(async () => blocks),
@@ -69,21 +68,22 @@ describe("time helpers", () => {
 });
 
 describe("snsApplyPbLogMessage", () => {
-    test("announces the message as ssml and pushes the audio to the org", async () => {
+    test("escapes bare ampersands while preserving timer SSML", async () => {
         const { service, announce } = build();
 
         await service.snsApplyPbLogMessage(
-            { logMessage: { message: "hi" }, timerConfig: { orgId: ORG_ID } },
+            {
+                logMessage: {
+                    message: 'A & B <break time="200ms"/> C &amp; D &#38; E',
+                },
+                timerConfig: { orgId: ORG_ID },
+            },
             "2026-10-03T12:00:00.000Z"
         );
 
-        expect(announce.submitToPolly).toHaveBeenCalledWith(
-            "<speak>hi</speak>",
-            ORG_ID
-        );
-        expect(announce.propagateIotGeneric).toHaveBeenCalledWith(
+        expect(announce.ttsAndPropagate).toHaveBeenCalledWith(
             ORG_ID,
-            "mp3/path"
+            '<speak><prosody volume="+6dB">A &amp; B <break time="200ms"/> C &amp; D &#38; E</prosody></speak>'
         );
     });
 });

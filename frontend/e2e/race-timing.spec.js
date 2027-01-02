@@ -106,4 +106,25 @@ test.describe("announcing", () => {
         expect(response.status()).toBe(200);
         await expect(page.getByText("Announcement Requested.")).toBeVisible();
     });
+
+    test("manual announcements reject SSML", async ({ page, sharedEvent }) => {
+        await page.goto("/");
+        await selectEvent(page, sharedEvent.eventName);
+        await page.goto("/#/ManualAnnouncement");
+        await page.locator("#announcement").fill("<speak>Test</speak>");
+
+        const [response] = await Promise.all([
+            page.waitForResponse((r) =>
+                r.url().includes("/initiateAnnouncement")
+            ),
+            page.getByRole("button", { name: "Announce", exact: true }).click(),
+        ]);
+
+        expect(response.status()).toBe(400);
+        await expect(
+            page.getByText(
+                "Manual announcements must be plain text. Remove any SSML tags."
+            )
+        ).toBeVisible();
+    });
 });
