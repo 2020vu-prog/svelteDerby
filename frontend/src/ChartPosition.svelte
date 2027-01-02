@@ -19,6 +19,13 @@
         participantFocusCompletion,
     } from "#src/utils.js";
     import {
+        Button,
+        Modal,
+        ModalBody,
+        ModalFooter,
+        ModalHeader,
+    } from "#src/ui/index.js";
+    import {
         createPermissionStore,
         RoutePermission,
     } from "#src/routes/frontendPermissions.js";
@@ -32,10 +39,19 @@
     const canEditChartPosition = createPermissionStore(
         RoutePermission.CHART_POSITION
     );
+    const canDeleteStanding = createPermissionStore(
+        RoutePermission.CAN_DELETE_STANDING
+    );
 
     var submitDisabled = false;
     var submitSpinning = false;
     var submitFocused = false;
+
+    // Set when asking the user to confirm an update that disagrees with the
+    // heat's race, see findStandingMismatch. Kept after closing, because the
+    // dialog still shows it while fading out.
+    var mismatch = null;
+    var mismatchOpen = false;
 
     var mounted = false;
     onMount(async () => {
@@ -175,6 +191,92 @@
             return;
         }
 
+        const found = await findStandingMismatch(req);
+        if (found) {
+            mismatch = found;
+            mismatchOpen = true;
+        } else {
+            postChartPosition(req);
+        }
+    }
+
+    // Compares the cars this update would leave in the heat with those in its
+    // race, if it has one. Lane order is ignored: with "low car lane 1" the race
+    // may list the same cars the other way around.
+    async function findStandingMismatch(req) {
+        // Read again, the race may have changed since the page was opened.
+        await refreshStandingFromDb();
+        if (!rsFromDexie || rsFromDexie.isDeleted) return null;
+
+        const clean = (car) => String(car ?? "").trim();
+        // The backend keeps the saved value of a slot missing from req.
+        const slots = ["A", "B"].map(
+            (ab) => req.pos[ab] || bposFromDexie?.getPtcpObject(ab) || {}
+        );
+        const hasStatus = (slot, status) =>
+            slot.status === status || slot.disp === status;
+        const chartCars = slots.map((slot) => clean(slot.ptcp));
+        const raceCars = (rsFromDexie.carNumbers || []).map(clean);
+        const forfeits = chartCars.filter((_, i) =>
+            hasStatus(slots[i], "forfeit")
+        );
+        const sameCars =
+            [...chartCars].sort().join() === [...raceCars].sort().join();
+        // A forfeit advances the other car but leaves the race in place.
+        if (sameCars && !forfeits.length) return null;
+
+        // Mirrors BracketPos.isReadyToCedeUncontested: the backend advances a car
+        // without a race once both slots are known and one is a forfeit or bye.
+        const isUncontested = (slot) =>
+            hasStatus(slot, "forfeit") || hasStatus(slot, "bye");
+        const uncontested =
+            slots.some(isUncontested) &&
+            slots.every((slot) => isUncontested(slot) || clean(slot.ptcp));
+
+        let raceState = "pending";
+        if (rsFromDexie.isComplete()) {
+            raceState = "complete";
+        } else if (rsFromDexie.phase1Results || rsFromDexie.phase2Results) {
+            raceState = "partially complete";
+        }
+        // The race's menu deletes one of these at a time, in this order.
+        const deleteSteps = [
+            rsFromDexie.phase2Results && "B phase",
+            rsFromDexie.phase1Results && "A phase",
+            "pending race",
+        ].filter(Boolean);
+        return {
+            req,
+            chartCars: markChanged(chartCars, raceCars),
+            raceCars: markChanged(raceCars, chartCars),
+            raceState,
+            deleteSteps,
+            sameCars,
+            forfeits,
+            uncontested,
+        };
+    }
+    // Flags the cars that have no counterpart in the other list, in any order.
+    function markChanged(cars, otherCars) {
+        const unmatched = [...otherCars];
+        return cars.map((car) => {
+            const at = unmatched.indexOf(car);
+            if (at >= 0) unmatched.splice(at, 1);
+            return { car: car || "(none)", changed: at < 0 };
+        });
+    }
+
+    function closeMismatch() {
+        mismatchOpen = false;
+    }
+    function confirmMismatch() {
+        // The dialog stays clickable while it fades out; only submit once.
+        if (!mismatchOpen) return;
+        closeMismatch();
+        postChartPosition(mismatch.req);
+    }
+
+    function postChartPosition(req) {
         submitSpinning = true;
 
         $axios
@@ -256,6 +358,78 @@
     }
 </style>
 
+<Modal isOpen={mismatchOpen} toggle={closeMismatch}>
+    <ModalHeader toggle={closeMismatch}>
+        Warning: Creating a Data Inconsistency
+    </ModalHeader>
+    <ModalBody>
+        <p>
+            This heat already has a {mismatch.raceState} race standing with cars
+            {#each mismatch.raceCars as { car, changed }, i}
+                {i ? " and " : ""}{#if changed}<strong class="text-danger"
+                        >{car}</strong
+                    >{:else}{car}{/if}{/each}, but you are
+            {#if mismatch.sameCars}
+                marking <strong class="text-danger"
+                    >{mismatch.forfeits.join(" and ")}</strong
+                > as forfeited.
+            {:else}
+                setting the chart to
+                {#each mismatch.chartCars as { car, changed }, i}
+                    {i ? " and " : ""}{#if changed}<strong class="text-success"
+                            >{car}</strong
+                        >{:else}{car}{/if}{#if mismatch.forfeits.includes(car)}{" (forfeit)"}{/if}{/each}.
+            {/if}
+        </p>
+        <p>
+            {#if mismatch.uncontested}
+                Updating won't change that race standing, but a car will advance
+                because of the forfeit or bye{mismatch.raceState === "complete"
+                    ? ", regardless of the race's result"
+                    : ""}.
+            {:else}
+                Updating won't change that race standing, and this heat can't
+                get a new one while it exists.
+            {/if}
+            {#if mismatch.raceState === "complete"}
+                {#if !mismatch.uncontested}
+                    Its result will be reapplied, which can leave an empty
+                    position later in the chart.
+                {/if}
+            {:else if $raceConfig.pendingRule === "1Pair"}
+                Its cars also can't be paired in another race until it is
+                completed or deleted.
+            {:else}
+                Its cars also can't be added to any other race until it is
+                completed or deleted.
+            {/if}
+        </p>
+        {#if $canDeleteStanding}
+            <p>
+                Usually you should cancel and delete the race standing below
+                first.
+                {#if mismatch.deleteSteps.length > 1}
+                    This takes {mismatch.deleteSteps.length} deletes ({mismatch.deleteSteps.join(
+                        ", then "
+                    )}) and removes its results.
+                {/if}
+                {#if mismatch.raceState === "complete"}
+                    Cars that already advanced stay in the chart.
+                {/if}
+            </p>
+        {:else}
+            <p>
+                Usually the race standing should be deleted first. You don't
+                have permission, so cancel and ask someone who does.
+            </p>
+        {/if}
+    </ModalBody>
+    <ModalFooter>
+        <Button color="primary" on:click={closeMismatch}>Cancel</Button>
+        <Button color="danger" on:click={confirmMismatch}>Update anyway</Button>
+    </ModalFooter>
+</Modal>
+
 <h2>Heat: {params.chartPosition}</h2>
 <form>
     <div class="card">
@@ -285,7 +459,9 @@
                         }}
                         disabled
                     />
-                    <p>{getDriverName(posForm.A.carNumber)}</p>
+                    {#if posForm.A.seedType !== "bye"}
+                        <p>{getDriverName(posForm.A.carNumber)}</p>
+                    {/if}
                 </div>
             </div>
         </div>
@@ -319,7 +495,9 @@
                         disabled
                     />
 
-                    <p>{getDriverName(posForm.B.carNumber)}</p>
+                    {#if posForm.B.seedType !== "bye"}
+                        <p>{getDriverName(posForm.B.carNumber)}</p>
+                    {/if}
                 </div>
             </div>
         </div>
