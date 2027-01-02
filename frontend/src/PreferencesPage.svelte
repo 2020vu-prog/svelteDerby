@@ -294,6 +294,15 @@
         </h6>
     </div>
     <hr />
+    <div class="singularSettingDiv" on:click={() => push("/tvSetup")}>
+        <h4>TV View</h4>
+        <button style="float: right; margin-right: 10px;"> Set Up </button>
+        <h6>
+            This shows the cars on the blocks, recent results, and a close-up of
+            the bracket in large print, for a device mirrored to a TV.
+        </h6>
+    </div>
+    <hr />
 
     <div class="singularSettingDiv">
         <h4>Theme Color</h4>

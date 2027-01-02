@@ -342,6 +342,18 @@ const routeDefinitions = [
         permission: RoutePermission.PUBLIC,
     },
     {
+        id: "tvSetup",
+        path: "/tvSetup",
+        component: "TvSetup",
+        permission: RoutePermission.ANONYMOUS,
+    },
+    {
+        id: "tvView",
+        path: "/tv",
+        component: "TvView",
+        permission: RoutePermission.ANONYMOUS,
+    },
+    {
         id: "timerConfig",
         path: "/timerConfig",
         component: "TimerConfig",

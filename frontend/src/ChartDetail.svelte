@@ -2,6 +2,7 @@
     import log from "loglevel";
 
     import ChartHotSpot from "#src/ChartHotSpot.svelte";
+    import { chartImageWidthStyle } from "#src/chart/chartImage.js";
     import ChartHeaderViewToggle from "#src/chart/ChartHeaderViewToggle.svelte";
     import { onMount } from "svelte";
     import { db } from "#src/eventDb.js";
@@ -47,23 +48,12 @@
             }
         }
     };
-    var widthOverride = "";
     var imgStyle = "";
     const imgStyleBase = "position: relative; z-index: 1;";
 
     function setWidthOverride(imgPath) {
         log.debug("setWidthOverride :", imgPath);
-        if (imgPath === "AASBD/Single/06single.png") {
-        }
-        if (imgPath === "AASBD/Single/32single.png") {
-            widthOverride = "width: 3000px;";
-        }
-        //AASBD/Double/24double.png?cacheKey=1654559811FromDevEnvsh
-
-        if (imgPath === "AASBD/Double/24double.png") {
-            widthOverride = "width: 3000px;";
-        }
-        imgStyle = imgStyleBase + widthOverride;
+        imgStyle = imgStyleBase + chartImageWidthStyle(imgPath);
     }
 
     log.debug("chartDetail params:", params);

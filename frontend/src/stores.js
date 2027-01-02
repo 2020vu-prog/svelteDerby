@@ -150,6 +150,10 @@ export const mqttReconnectStats = persistable("mqttReconnectStats", {
     orgId: "",
     count: 0,
 });
+// Kept by HotLoad: "live", "down", or "off" (turned off, or an archived event).
+export const mqttState = writable("down");
+// When the MQTT server was last heard from, keep-alive replies included.
+export const mqttHeardAt = writable(0);
 export const timerColumnMappings = persistable("pref:timerColumnMappings", [
     { virtualLane: 1, timerName: "", timerId: "", pinName: 1 },
     { virtualLane: 2, timerName: "", timerId: "", pinName: 2 },
@@ -436,6 +440,7 @@ export const userExpCountDownSecs = derived(
 export const initialReloadRoute = persistable("initialReloadRoute", "");
 export const carouselList = persistable("carouselList", []);
 export const carouselRun = writable(false);
+export const tvSettings = persistable("tvSettings", {});
 export const customToolbarList = persistable("toolbarList", []);
 export const selectedToolbarList = derived(customToolbarList, ($dm) => {
     const dlist = [];

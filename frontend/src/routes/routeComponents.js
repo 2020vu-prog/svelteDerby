@@ -47,6 +47,8 @@ import TimerConfigElapsed from "#src/TimerConfigElapsed.svelte";
 import TimerConfigList from "#src/TimerConfigList.svelte";
 import TimerPbAlignment from "#src/TimerPbAlignment.svelte";
 import TimerPlot from "#src/TimerPlot.svelte";
+import TvSetup from "#src/TvSetup.svelte";
+import TvView from "#src/TvView.svelte";
 
 /**
  * Svelte components keyed by the component names used in route definitions.
@@ -103,4 +105,6 @@ export const routeComponents = {
     TimerConfigList,
     TimerPbAlignment,
     TimerPlot,
+    TvSetup,
+    TvView,
 };
