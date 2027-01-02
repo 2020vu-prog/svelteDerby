@@ -8,7 +8,6 @@ import ChartEdit from "#src/ChartEdit.svelte";
 import ChartFill from "#src/ChartFill.svelte";
 import ChartList from "#src/ChartList2.svelte";
 import ChartPosition from "#src/ChartPosition.svelte";
-import DownloadCsv from "#src/DownloadCsv.svelte";
 import DriverAdd from "#src/DriverAdd.svelte";
 import DriverDelegate from "#src/DriverDelegate.svelte";
 import DriverInfo from "#src/DriverInfo.svelte";
@@ -16,6 +15,7 @@ import DriverList from "#src/DriverList.svelte";
 import DriverProfile from "#src/DriverProfile.svelte";
 import DriverProfileList from "#src/DriverProfileList.svelte";
 import EventAdd from "#src/EventAdd.svelte";
+import EventInfoPage from "#src/EventInfoPage.svelte";
 import EventSelection from "#src/EventSelection.svelte";
 import ForceLoad from "#src/ForceLoad.svelte";
 import ForceReloadPage from "#src/ForceReloadPage.svelte";
@@ -64,7 +64,6 @@ export const routeComponents = {
     ChartFill,
     ChartList,
     ChartPosition,
-    DownloadCsv,
     DriverAdd,
     DriverDelegate,
     DriverInfo,
@@ -72,6 +71,7 @@ export const routeComponents = {
     DriverProfile,
     DriverProfileList,
     EventAdd,
+    EventInfoPage,
     EventSelection,
     ForceLoad,
     ForceReloadPage,
