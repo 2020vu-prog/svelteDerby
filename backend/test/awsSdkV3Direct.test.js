@@ -177,11 +177,11 @@ test("AnnounceResults buffers the v3 Polly audio stream before S3 upload", async
         .mockResolvedValue();
     const path = await announce.ttsAndPropagate(
         "event",
-        '<speak><prosody volume="+12dB">Test <break time="200ms"/> announcement</prosody></speak>'
+        '<speak><prosody volume="+6dB">Test <break time="200ms"/> announcement</prosody></speak>'
     );
 
     expect(polly.send.mock.calls[1][0].input.Text).toBe(
-        '<speak><prosody volume="+12dB">Test <break time="200ms"/> announcement</prosody></speak>'
+        '<speak><prosody volume="+6dB">Test <break time="200ms"/> announcement</prosody></speak>'
     );
     expect(publish).toHaveBeenCalledWith("event", path);
     expect(path).toBe(s3.send.mock.calls[1][0].input.Key);

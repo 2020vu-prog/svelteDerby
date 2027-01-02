@@ -33,7 +33,7 @@ const aPhaseRpJson = {
 
 test("Nob Announcement Race", () => {
     const ssm =
-        '<speak><prosody volume="+12dB">Attention race fans! Next up Phase <say-as interpret-as="characters" >A</say-as>. In lane 1, is Car <say-as interpret-as="characters" >100</say-as>. In lane 2, is Car <say-as interpret-as="characters" >101</say-as>.</prosody></speak>';
+        '<speak><prosody volume="+6dB">Attention race fans! Next up Phase <say-as interpret-as="characters" >A</say-as>. In lane 1, is Car <say-as interpret-as="characters" >100</say-as>. In lane 2, is Car <say-as interpret-as="characters" >101</say-as>.</prosody></speak>';
     const aPhaseRP = entityFactory.build(aPhaseRpJson);
     expect(
         announceResults.formatNextOnBlockAnnouncement("t.orgId", null, aPhaseRP)
@@ -42,7 +42,7 @@ test("Nob Announcement Race", () => {
 
 test("Nob Announcement Trial", () => {
     const ssm =
-        '<speak><prosody volume="+12dB">Attention race fans! Next up is a Trial Run. In lane 1, is Car <say-as interpret-as="characters" >100</say-as>. In lane 2, is Car <say-as interpret-as="characters" >101</say-as>.</prosody></speak>';
+        '<speak><prosody volume="+6dB">Attention race fans! Next up is a Trial Run. In lane 1, is Car <say-as interpret-as="characters" >100</say-as>. In lane 2, is Car <say-as interpret-as="characters" >101</say-as>.</prosody></speak>';
 
     const aPhaseRP = entityFactory.build(aPhaseRpJson);
     aPhaseRP.phaseType = "T";
@@ -52,7 +52,7 @@ test("Nob Announcement Trial", () => {
 });
 test("Nob Announcement Trial lane1", () => {
     const ssm =
-        '<speak><prosody volume="+12dB">Attention race fans! Next up is a Trial Run. In lane 1, is Car <say-as interpret-as="characters" >777</say-as>.</prosody></speak>';
+        '<speak><prosody volume="+6dB">Attention race fans! Next up is a Trial Run. In lane 1, is Car <say-as interpret-as="characters" >777</say-as>.</prosody></speak>';
 
     const aPhaseRP = entityFactory.build(aPhaseRpJson);
     aPhaseRP.phaseType = "T1";
@@ -63,7 +63,7 @@ test("Nob Announcement Trial lane1", () => {
 });
 test("Nob Announcement Trial lane2", () => {
     const ssm =
-        '<speak><prosody volume="+12dB">Attention race fans! Next up is a Trial Run. In lane 2, is Car <say-as interpret-as="characters" >772</say-as>.</prosody></speak>';
+        '<speak><prosody volume="+6dB">Attention race fans! Next up is a Trial Run. In lane 2, is Car <say-as interpret-as="characters" >772</say-as>.</prosody></speak>';
 
     const aPhaseRP = entityFactory.build(aPhaseRpJson);
     aPhaseRP.phaseType = "T2";
@@ -74,7 +74,7 @@ test("Nob Announcement Trial lane2", () => {
 });
 test("Nob Announcement Hot lane2", () => {
     const ssm =
-        '<speak><prosody volume="+12dB">Attention race fans! Next up is a Hot Run. In lane 2, is Car <say-as interpret-as="characters" >772</say-as>.</prosody></speak>';
+        '<speak><prosody volume="+6dB">Attention race fans! Next up is a Hot Run. In lane 2, is Car <say-as interpret-as="characters" >772</say-as>.</prosody></speak>';
 
     const aPhaseRP = entityFactory.build(aPhaseRpJson);
     aPhaseRP.phaseType = "H2";
@@ -87,7 +87,7 @@ test("Nob Announcement Hot lane2", () => {
 test("A Phase Result Announcement", () => {
     const aPhaseRS = entityFactory.build(aPhaseJsonTie);
     const ssm =
-        '<speak><prosody volume="+12dB"> The Phase <say-as interpret-as="characters" >A</say-as> Result is a Tie.  </prosody></speak>';
+        '<speak><prosody volume="+6dB"> The Phase <say-as interpret-as="characters" >A</say-as> Result is a Tie.  </prosody></speak>';
     expect(
         announceResults.formatResultAnnouncement(aPhaseRS)
     ).resolves.toStrictEqual(ssm);

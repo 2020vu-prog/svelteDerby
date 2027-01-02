@@ -83,7 +83,7 @@ describe("snsApplyPbLogMessage", () => {
 
         expect(announce.ttsAndPropagate).toHaveBeenCalledWith(
             ORG_ID,
-            '<speak><prosody volume="+12dB">A &amp; B <break time="200ms"/> C &amp; D &#38; E</prosody></speak>'
+            '<speak><prosody volume="+6dB">A &amp; B <break time="200ms"/> C &amp; D &#38; E</prosody></speak>'
         );
     });
 });

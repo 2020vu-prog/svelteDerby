@@ -27,7 +27,7 @@ class AnnounceResults {
     namesByCarNumber = {};
 
     static buildPaSsml(body) {
-        return `<speak><prosody volume="+12dB">${body}</prosody></speak>`;
+        return `<speak><prosody volume="+6dB">${body}</prosody></speak>`;
     }
 
     constructor(ddbUtils, clients = {}) {
