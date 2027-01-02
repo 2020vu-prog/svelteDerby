@@ -129,7 +129,12 @@ class DdbUtils {
         }
         return rc;
     }
-    async ddbQueryRawPkSk(pk, sk, tableName = process.env.DynamoDbTable) {
+    async ddbQueryRawPkSk(
+        pk,
+        sk,
+        tableName = process.env.DynamoDbTable,
+        { consistentRead = false } = {}
+    ) {
         const containsValues = {};
         containsValues[":pk"] = { S: pk };
         containsValues[":sk"] = { S: sk };
@@ -141,6 +146,7 @@ class DdbUtils {
             ReturnConsumedCapacity: "TOTAL",
             ExpressionAttributeValues: containsValues,
         };
+        if (consistentRead) params.ConsistentRead = true;
         log.debug("ddbQueryPkSk query: " + JSON.stringify(params));
 
         try {
@@ -152,9 +158,14 @@ class DdbUtils {
             throw err;
         }
     }
-    async ddbQueryPkSk(pk, sk, tableName = process.env.DynamoDbTable) {
+    async ddbQueryPkSk(
+        pk,
+        sk,
+        tableName = process.env.DynamoDbTable,
+        options = {}
+    ) {
         try {
-            const data = await this.ddbQueryRawPkSk(pk, sk, tableName);
+            const data = await this.ddbQueryRawPkSk(pk, sk, tableName, options);
             var factory = new EntityFactory({});
             if (process.env.ElapsedTempDbTable === tableName) {
                 factory = null;
@@ -794,7 +805,8 @@ class DdbUtils {
 
         var params = {
             TableName: process.env.DynamoDbTable,
-
+            // The chart page can delete a pending race just before this.
+            ConsistentRead: true,
             KeyConditionExpression: keyCondition,
             FilterExpression: filterPendingString,
             ReturnConsumedCapacity: "TOTAL",
