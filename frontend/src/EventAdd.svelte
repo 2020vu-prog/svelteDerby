@@ -1,6 +1,7 @@
 <script>
     import log from "loglevel";
 
+    import FormCard from "#src/FormCard.svelte";
     import SpinnerButton from "#src/SpinnerButton.svelte";
     import {
         axios,
@@ -162,60 +163,73 @@
     }
 </script>
 
-<h3>{params.mode} Event</h3>
+<FormCard title="{params.mode} Event">
+    {#if updateBlocked}
+        <p>Select the event and reopen its edit page to load its settings.</p>
+    {/if}
 
-{#if updateBlocked}
-    <p>Select the event and reopen its edit page to load its settings.</p>
-{/if}
-
-<form hidden={updateBlocked}>
-    <label>
-        Name:
-        <input
-            id="name"
-            type="text"
-            bind:value={orgForm.name}
-            placeholder="Event Name"
-            on:keyup={() => {
-                syncAddButton();
-            }}
-        />
-    </label>
-    <label>
-        PA Channel:
-        <input
-            type="text"
-            bind:value={orgForm.paUri}
-            placeholder="Zello Channel"
-            on:keyup={() => {
-                syncAddButton();
-            }}
-        />
-    </label>
-    <label>
-        LowCarLane1:
-        <input
-            type="checkbox"
-            class="big"
-            id="lcl1"
-            on:change={syncAddButton()}
-            bind:checked={orgForm.lcl1}
-        />
-    </label>
-    <label>
-        Limit Pending 1 Race At a Time:
-        <input
-            type="checkbox"
-            class="big"
-            id="pending1Race"
-            bind:checked={orgForm.pending1Race}
-        />
-    </label>
-    <SpinnerButton
-        disabled={submitDisabled}
-        onClick={handleSubmit}
-        spinning={submitSpinning}
-    >
-        {params.mode}
-    </SpinnerButton>
-</form>
+    <form hidden={updateBlocked}>
+        <label class="mb-3">
+            Name
+            <input
+                id="name"
+                type="text"
+                class="form-control"
+                bind:value={orgForm.name}
+                placeholder="Event Name"
+                on:keyup={() => {
+                    syncAddButton();
+                }}
+            />
+        </label>
+        <label class="mb-3">
+            PA Channel (optional)
+            <input
+                type="text"
+                class="form-control"
+                bind:value={orgForm.paUri}
+                placeholder="zello:channel name"
+                on:keyup={() => {
+                    syncAddButton();
+                }}
+            />
+        </label>
+        <label class="form-option mb-2">
+            <input
+                type="checkbox"
+                id="lcl1"
+                on:change={syncAddButton()}
+                bind:checked={orgForm.lcl1}
+            />
+            <span>
+                Lower car number in lane 1
+                <span class="d-block text-muted small">
+                    Sets the lanes when a race is added to pending.
+                </span>
+            </span>
+        </label>
+        <label class="form-option mb-3">
+            <input
+                type="checkbox"
+                id="pending1Race"
+                bind:checked={orgForm.pending1Race}
+            />
+            <span>
+                One pending race per car
+                <span class="d-block text-muted small">
+                    When off, a car can wait in several races, but not twice
+                    against the same car.
+                </span>
+            </span>
+        </label>
+        <div class="form-submit">
+            <SpinnerButton
+                disabled={submitDisabled}
+                onClick={handleSubmit}
+                spinning={submitSpinning}
+            >
+                {params.mode}
+            </SpinnerButton>
+        </div>
+    </form>
+</FormCard>

@@ -82,3 +82,33 @@ it("discards settings if the event changes while loading", async () => {
     await waitFor(() => expect(view.queryByDisplayValue("Race")).toBeNull());
     expect(view.queryByRole("button", { name: "Update" })).toBeNull();
 });
+
+it("submits the options chosen for a new event", async () => {
+    const view = render(EventAdd, { params: { ...params, mode: "Add" } });
+    const add = view.getByRole("button", { name: "Add" });
+    expect(add.disabled).toBe(true);
+    const name = view.getByLabelText("Name");
+    await fireEvent.input(name, { target: { value: "Spring" } });
+    await fireEvent.click(view.getByLabelText(/Lower car number in lane 1/));
+    await fireEvent.keyUp(name);
+    await fireEvent.click(add);
+    expect(get(axios).post).toHaveBeenCalledWith(
+        "/api/addEventConfig",
+        expect.objectContaining({
+            name: "Spring",
+            lcl1: "false",
+            pendingRule: "1Race",
+        })
+    );
+});
+
+it("can save an update that only changes a checkbox", async () => {
+    const view = render(EventAdd, { params });
+    await view.findByDisplayValue("Race");
+    await fireEvent.click(view.getByLabelText(/One pending race per car/));
+    await fireEvent.click(view.getByRole("button", { name: "Update" }));
+    expect(get(axios).post).toHaveBeenCalledWith(
+        "/api/updateEventConfig",
+        expect.objectContaining({ name: "Race", pendingRule: "1Pair" })
+    );
+});
