@@ -4,6 +4,12 @@ import { db } from "#src/eventDb.js";
 import { doRefreshBlocks } from "#src/stores.js";
 import TvBracketPanels from "#src/tv/TvBracketPanels.svelte";
 
+// The real one reads a file that only a build or devEnv.sh creates.
+vi.mock("#src/stores.js", async (importOriginal) => ({
+    ...(await importOriginal()),
+    getChartCacheKey: () => "cacheKey",
+}));
+
 // jsdom has no layout, so give everything a size.
 const sizes = {
     clientWidth: 2000,

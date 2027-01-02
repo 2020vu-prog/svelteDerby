@@ -8,6 +8,11 @@ import {
 import { tick } from "svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+// The real one reads a file that only a build or devEnv.sh creates.
+vi.mock("#src/stores.js", async (importOriginal) => ({
+    ...(await importOriginal()),
+    getChartCacheKey: () => "cacheKey",
+}));
 vi.mock("svelte-spa-router", () => ({ push: vi.fn(), replace: vi.fn() }));
 
 import { push, replace } from "svelte-spa-router";
