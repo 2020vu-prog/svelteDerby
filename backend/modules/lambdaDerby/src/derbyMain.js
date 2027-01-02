@@ -425,11 +425,19 @@ const routeMap = {
     "/initiateAnnouncement": {
         permission: RoutePermission.CAN_INITIATE_ANNOUNCEMENT,
         h: async (event) => {
-            var json = JSON.parse(event.body);
+            const { orgId, paMessage: text } = JSON.parse(event.body);
+            if (
+                typeof text !== "string" ||
+                /<\/?[a-z][\w:.-]*(?=[\s/>])[^>]*>/i.test(text)
+            ) {
+                return buildResponse({
+                    statusCode: 400,
+                    error: "Manual announcements must be plain text. Remove any SSML tags.",
+                });
+            }
             const paMessage = AnnounceResults.buildPaSsml(
-                EntityFactory.escapeXml(json.paMessage)
+                EntityFactory.escapeXml(text)
             );
-            var orgId = json.orgId;
             /*
             if (json.messageTag === "called") {
                 await newApiRaceStanding().snsFanoutRaceStatus(json.carNumbers);
