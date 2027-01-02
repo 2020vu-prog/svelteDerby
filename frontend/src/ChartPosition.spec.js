@@ -23,7 +23,11 @@ vi.mock("#src/routes/frontendPermissions.js", async () => {
     };
 });
 vi.mock("#src/eventDb.js", () => ({
-    db: { BracketPos: { get: vi.fn() }, RaceStanding: { get: vi.fn() } },
+    db: {
+        BracketMetaData: { get: vi.fn(async () => undefined) },
+        BracketPos: { get: vi.fn() },
+        RaceStanding: { get: vi.fn() },
+    },
 }));
 vi.mock("#src/stores.js", async () => {
     const { writable } = await import("svelte/store");
@@ -46,6 +50,7 @@ vi.mock("#src/stores.js", async () => {
 vi.mock("#src/utils.js", () => ({
     participantValid: (ptcp) => ptcp && ptcp.toString().length >= 1,
     participantFocusCompletion: () => false,
+    getChartJson: vi.fn(),
 }));
 vi.mock("#src/RaceStanding.svelte", async () => ({
     default: (await import("#src/testing/EmptyComponent.svelte")).default,
@@ -90,12 +95,12 @@ describe("ChartPosition", () => {
         const view = render(ChartPosition, {
             params: { chartId: "chart-1", chartPosition: "1" },
         });
-        const first = view.getByPlaceholderText("Car Number 1");
+        const first = view.getByPlaceholderText(/^Car (Number )?1$/);
         await waitFor(() => expect(first).toHaveValue("101"));
         return {
             view,
             first,
-            second: view.getByPlaceholderText("Car Number 2"),
+            second: view.getByPlaceholderText(/^Car (Number )?2$/),
             selects: view.getAllByRole("combobox"),
             update: () =>
                 fireEvent.click(view.getByRole("button", { name: "Update" })),
