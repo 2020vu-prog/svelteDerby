@@ -3,7 +3,8 @@
     import SpinnerButton from "#src/SpinnerButton.svelte";
     import OrgName from "#src/OrgName.svelte";
     import { Badge, Card, CardBody } from "#src/ui/index.js";
-    import { logout, sleep } from "#src/utils.js";
+    import UserAvatar from "#src/UserAvatar.svelte";
+    import { logout, roleLabel, sleep } from "#src/utils.js";
     import { beginCognitoLogin, cognitoLogout } from "#src/utilHosted.js";
     import {
         developerMode,
@@ -11,7 +12,6 @@
         pushMessage,
         raceConfig,
         roleMap,
-        theme,
         userAuthTime,
         userEmail,
         userId,
@@ -39,11 +39,6 @@
         roleMap: $roleMap,
         userEmail: $userEmail,
     });
-    // "starterLimited" -> "Starter Limited"
-    function roleLabel(role: string): string {
-        const words = role.replace(/([a-z])([A-Z])/g, "$1 $2");
-        return words.charAt(0).toUpperCase() + words.slice(1);
-    }
 
     function hostedLogoutUrl(): string {
         const u = new URL(document.URL);
@@ -95,12 +90,8 @@
             </div>
         {:else if $userEmail}
             <div class="text-center">
-                <div
-                    class="avatar mx-auto mb-3"
-                    style="background-color: {$theme}"
-                    aria-hidden="true"
-                >
-                    {$userEmail.charAt(0).toUpperCase()}
+                <div class="d-flex justify-content-center mb-3">
+                    <UserAvatar name={$userEmail} size={64} />
                 </div>
                 <div class="text-muted">Logged in as</div>
                 <h4 class="wrap-anywhere mb-0">{$userEmail}</h4>
@@ -161,16 +152,6 @@
     .logo {
         height: 72px;
         width: 72px;
-    }
-    .avatar {
-        align-items: center;
-        border-radius: 50%;
-        color: white;
-        display: flex;
-        font-size: 1.75rem;
-        height: 64px;
-        justify-content: center;
-        width: 64px;
     }
     .details {
         border-bottom: 1px solid #dee2e6;

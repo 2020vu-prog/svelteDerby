@@ -297,6 +297,13 @@ export function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Role and permission names as words: "starterLimited" -> "Starter Limited".
+const ROLE_LABELS = { CanWalkOnWater: "Can Manage Events" };
+export function roleLabel(name) {
+    if (ROLE_LABELS[name]) return ROLE_LABELS[name];
+    const words = name.replace(/([a-z])([A-Z])/g, "$1 $2");
+    return words.charAt(0).toUpperCase() + words.slice(1);
+}
 export async function refreshOrgRoles(orgIz) {
     log.debug("refreshOrgRoles:");
     const raceConfig = get(raceConfigStore);
