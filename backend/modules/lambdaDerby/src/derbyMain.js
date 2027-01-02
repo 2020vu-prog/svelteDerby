@@ -457,9 +457,20 @@ const routeMap = {
     "/requestTts": {
         permission: RoutePermission.CAN_ADD_PARTICIPANT,
         h: async (event) => {
-            var json = JSON.parse(event.body);
-            var ssml = json.ssml;
-            var orgId = json.orgId;
+            const { orgId, name, pName, pType } = JSON.parse(event.body);
+            if (typeof name !== "string") {
+                return buildResponse({
+                    statusCode: 400,
+                    error: "Send the driver name as text for pronunciation preview.",
+                });
+            }
+            const participant = new EntityFactory({}).build({
+                PK: ":PTCP",
+                name,
+                pName,
+                pType,
+            });
+            const ssml = `<speak>Driver name is ${participant.ssmlName}</speak>`;
             const speechMp3 = await newAnnounceResults().submitToPolly(
                 ssml,
                 orgId

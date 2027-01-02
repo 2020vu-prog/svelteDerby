@@ -24,7 +24,6 @@
     import QRCode from "qrcode";
 
     import Icon from "fa-svelte";
-    const EntityFactory = require("../../backend/modules/lambdaDerby/src/shared/EntityFactory.js");
 
     export let params = {};
     var showPhoneticInfo = false;
@@ -512,32 +511,20 @@
             log.debug("sync add button FAIL");
         }
     };
-    function getLocalSSML() {
-        var mockUpDriverObject = {
-            number: Number(driverForm.carNumber),
-            name: driverForm.driverName,
-            pName: driverForm.pName,
-            pType: driverForm.pType,
-            PK: ":PTCP",
-        };
-        const entityFactory = new EntityFactory({});
-        var ptcpEntity = entityFactory.build(mockUpDriverObject);
-        return ptcpEntity.ssmlName;
-    }
     async function requestSpeech() {
         speakSpinning = true;
 
-        const ssml = `<speak>Driver name is ${getLocalSSML()}</speak>`;
         log.debug("requesting speech");
         log.debug(`handleSubmit: ${mode}` + JSON.stringify(driverForm));
 
         const req = {
             orgId: $raceConfig.orgId,
             orgIz: $raceConfig.orgIz,
-            ssml: ssml,
+            name: driverForm.driverName ?? "",
+            pName: driverForm.pName,
+            pType: driverForm.pType,
         };
 
-        const newPtcp = driverForm.carNumber;
         const url = $raceConfig.baseUrl + "/requestTts";
         try {
             const response = await $axios.post(url, req);
